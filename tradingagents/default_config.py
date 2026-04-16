@@ -7,10 +7,10 @@ DEFAULT_CONFIG = {
     "results_dir": os.getenv("TRADINGAGENTS_RESULTS_DIR", os.path.join(_TRADINGAGENTS_HOME, "logs")),
     "data_cache_dir": os.getenv("TRADINGAGENTS_CACHE_DIR", os.path.join(_TRADINGAGENTS_HOME, "cache")),
     # LLM settings
-    "llm_provider": "openai",
-    "deep_think_llm": "gpt-5.4",
-    "quick_think_llm": "gpt-5.4-mini",
-    "backend_url": "https://api.openai.com/v1",
+    "llm_provider": "openrouter",
+    "deep_think_llm": "qwen/qwen-turbo",
+    "quick_think_llm": "qwen/qwen-turbo",
+    "backend_url": "https://openrouter.ai/api/v1",
     # Provider-specific thinking configuration
     "google_thinking_level": None,      # "high", "minimal", etc.
     "openai_reasoning_effort": None,    # "medium", "high", "low"
@@ -22,6 +22,19 @@ DEFAULT_CONFIG = {
     "max_debate_rounds": 1,
     "max_risk_discuss_rounds": 1,
     "max_recur_limit": 100,
+    # Research Team evolution settings
+    "research_evolution_enabled": False,
+    "research_skillbank_path": None,
+    "research_skill_retrieval_k": 3,
+    "research_distillation_temperature": 0.2,
+    "research_horizon_weights": {"1d": 0.1, "5d": 0.4, "20d": 0.5},
+    "research_adoption_aligned_weight": 1.0,
+    "research_adoption_opposed_weight": 0.3,
+    "research_adoption_hold_weight": 0.5,
+    "research_hold_band": 0.002,
+    "research_high_score_threshold": 0.002,
+    "research_low_score_threshold": -0.002,
+    "research_volatility_threshold": 0.01,
     # Data vendor configuration
     # Category-level configuration (default for all tools in category)
     "data_vendors": {

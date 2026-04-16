@@ -1,6 +1,9 @@
 from typing import Optional
 import datetime
+import os
+import sys
 import typer
+import requests
 from pathlib import Path
 from functools import wraps
 from rich.console import Console
@@ -31,7 +34,21 @@ from cli.utils import *
 from cli.announcements import fetch_announcements, display_announcements
 from cli.stats_handler import StatsCallbackHandler
 
-console = Console()
+
+def _configure_console_streams() -> None:
+    """Avoid crashes when Windows terminals cannot encode remote announcement text."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(errors="replace")
+        except (TypeError, ValueError):
+            pass
+
+
+_configure_console_streams()
+console = Console(emoji=False)
 
 app = typer.Typer(
     name="TradingAgents",
@@ -943,6 +960,46 @@ def run_analysis():
     config["openai_reasoning_effort"] = selections.get("openai_reasoning_effort")
     config["anthropic_effort"] = selections.get("anthropic_effort")
     config["output_language"] = selections.get("output_language", "English")
+
+    provider_key_env = {
+        "openai": "OPENAI_API_KEY",
+        "google": "GOOGLE_API_KEY",
+        "anthropic": "ANTHROPIC_API_KEY",
+        "xai": "XAI_API_KEY",
+        "deepseek": "DEEPSEEK_API_KEY",
+        "qwen": "DASHSCOPE_API_KEY",
+        "glm": "ZHIPU_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
+    }.get(config["llm_provider"])
+
+    if provider_key_env and not os.getenv(provider_key_env):
+        console.print(
+            f"\n[red]Missing {provider_key_env}. Set it before running this provider.[/red]"
+        )
+        console.print(
+            f"[yellow]PowerShell example:[/yellow] $env:{provider_key_env}=\"your_api_key\""
+        )
+        raise typer.Exit(1)
+
+    if config["llm_provider"] == "openrouter":
+        try:
+            resp = requests.get(
+                "https://openrouter.ai/api/v1/auth/key",
+                headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"},
+                timeout=10,
+            )
+            if resp.status_code == 401:
+                console.print(
+                    "\n[red]OPENROUTER_API_KEY was loaded, but OpenRouter rejected it.[/red]"
+                )
+                console.print(
+                    "[yellow]Create/copy a valid key from https://openrouter.ai/settings/keys and update .env.[/yellow]"
+                )
+                raise typer.Exit(1)
+        except typer.Exit:
+            raise
+        except Exception as exc:
+            console.print(f"\n[yellow]Could not preflight OpenRouter key: {exc}[/yellow]")
 
     # Create stats callback handler for tracking LLM/tool calls
     stats_handler = StatsCallbackHandler()

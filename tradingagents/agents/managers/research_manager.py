@@ -2,7 +2,7 @@
 from tradingagents.agents.utils.agent_utils import build_instrument_context
 
 
-def create_research_manager(llm, memory):
+def create_research_manager(llm, memory, skillbank=None, config=None):
     def research_manager_node(state) -> dict:
         instrument_context = build_instrument_context(state["company_of_interest"])
         history = state["investment_debate_state"].get("history", "")
@@ -20,6 +20,17 @@ def create_research_manager(llm, memory):
         for i, rec in enumerate(past_memories, 1):
             past_memory_str += rec["recommendation"] + "\n\n"
 
+        skill_context = ""
+        skill_ids = []
+        if skillbank is not None:
+            market_tags = (state.get("market_snapshot") or {}).get("market_tags", [])
+            skill_context, skill_ids = skillbank.format_prompt_context(
+                "research_manager",
+                curr_situation + "\n\n" + history,
+                market_tags=market_tags,
+                k=(config or {}).get("research_skill_retrieval_k", 3),
+            )
+
         prompt = f"""As the portfolio manager and debate facilitator, your role is to critically evaluate this round of debate and make a definitive decision: align with the bear analyst, the bull analyst, or choose Hold only if it is strongly justified based on the arguments presented.
 
 Summarize the key points from both sides concisely, focusing on the most compelling evidence or reasoning. Your recommendation—Buy, Sell, or Hold—must be clear and actionable. Avoid defaulting to Hold simply because both sides have valid points; commit to a stance grounded in the debate's strongest arguments.
@@ -33,6 +44,8 @@ Take into account your past mistakes on similar situations. Use these insights t
 
 Here are your past reflections on mistakes:
 \"{past_memory_str}\"
+
+{skill_context}
 
 {instrument_context}
 
@@ -50,9 +63,14 @@ Debate History:
             "count": investment_debate_state["count"],
         }
 
+        research_skill_ids = dict(state.get("research_skill_ids", {}) or {})
+        if skill_ids:
+            research_skill_ids["research_manager"] = skill_ids
+
         return {
             "investment_debate_state": new_investment_debate_state,
             "investment_plan": response.content,
+            "research_skill_ids": research_skill_ids,
         }
 
     return research_manager_node

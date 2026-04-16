@@ -13,6 +13,7 @@ from tradingagents.llm_clients import create_llm_client
 from tradingagents.agents import *
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.agents.utils.memory import FinancialSituationMemory
+from tradingagents.evolution.skillbank import ResearchSkillBank
 from tradingagents.agents.utils.agent_states import (
     AgentState,
     InvestDebateState,
@@ -98,6 +99,7 @@ class TradingAgentsGraph:
         self.trader_memory = FinancialSituationMemory("trader_memory", self.config)
         self.invest_judge_memory = FinancialSituationMemory("invest_judge_memory", self.config)
         self.portfolio_manager_memory = FinancialSituationMemory("portfolio_manager_memory", self.config)
+        self.research_skillbank = self._create_research_skillbank()
 
         # Create tool nodes
         self.tool_nodes = self._create_tool_nodes()
@@ -117,6 +119,8 @@ class TradingAgentsGraph:
             self.invest_judge_memory,
             self.portfolio_manager_memory,
             self.conditional_logic,
+            self.research_skillbank,
+            self.config,
         )
 
         self.propagator = Propagator()
@@ -130,6 +134,20 @@ class TradingAgentsGraph:
 
         # Set up the graph
         self.graph = self.graph_setup.setup_graph(selected_analysts)
+
+    def _create_research_skillbank(self):
+        """Create the optional Research Team SkillBank."""
+        if not self.config.get("research_evolution_enabled", False):
+            return None
+
+        skillbank_path = self.config.get("research_skillbank_path")
+        if not skillbank_path:
+            skillbank_path = Path(self.config["results_dir"]) / "research_skillbank.json"
+
+        return ResearchSkillBank(
+            skillbank_path,
+            retrieval_k=self.config.get("research_skill_retrieval_k", 3),
+        )
 
     def _get_provider_kwargs(self) -> Dict[str, Any]:
         """Get provider-specific kwargs for LLM client creation."""
@@ -189,7 +207,7 @@ class TradingAgentsGraph:
             ),
         }
 
-    def propagate(self, company_name, trade_date):
+    def propagate(self, company_name, trade_date, state_overrides=None):
         """Run the trading agents graph for a company on a specific date."""
 
         self.ticker = company_name
@@ -198,6 +216,8 @@ class TradingAgentsGraph:
         init_agent_state = self.propagator.create_initial_state(
             company_name, trade_date
         )
+        if state_overrides:
+            init_agent_state.update(state_overrides)
         args = self.propagator.get_graph_args()
 
         if self.debug:
@@ -254,6 +274,8 @@ class TradingAgentsGraph:
             },
             "investment_plan": final_state["investment_plan"],
             "final_trade_decision": final_state["final_trade_decision"],
+            "research_skill_ids": final_state.get("research_skill_ids", {}),
+            "market_snapshot": final_state.get("market_snapshot", {}),
         }
 
         # Save to file

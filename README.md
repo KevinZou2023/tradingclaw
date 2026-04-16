@@ -1,4 +1,58 @@
 <p align="center">
+  <strong>TradingClaw</strong>
+</p>
+
+# TradingClaw
+
+TradingClaw is an experimental evolution layer for TradingAgents. It focuses on the Research Team and adds a performance-driven skill loop inspired by SKILLRL: after backtested trades close, the system evaluates Bull Researcher, Bear Researcher, and Research Manager separately, distills role-specific skills, and injects retrieved skills into future research debates.
+
+## What This Version Adds
+
+- Research Team-only evolution for Bull, Bear, and Research Manager.
+- Multi-horizon role scoring using 1d, 5d, and 20d close-to-close returns.
+- Adoption-weighted attribution so Bull/Bear credit depends on whether the Research Manager used their direction.
+- Market regime tags based on 20-day volatility and trend.
+- Persistent JSON SkillBank with positive, reflection, and conditional skills.
+- Embedding-first retrieval with BM25 fallback and market-tag reranking.
+- Skill effectiveness tracking through `hit_count` and `success_count`.
+- A backtest entrypoint at `scripts/research_team_backtest.py` with `--dry-run` and `--replay-log-dir`.
+
+## Quick Start
+
+Install dependencies, configure the desired LLM provider in `.env`, then run a replay dry-run first:
+
+```powershell
+python scripts\research_team_backtest.py --ticker AAPL --start-date 2024-05-03 --end-date 2024-05-03 --holding-period-days 5 --dry-run --replay-log-dir C:\Users\31749\.tradingagents\logs\AAPL\TradingAgentsStrategy_logs
+```
+
+For a live Research Team evolution run, omit `--dry-run` and provide a date range. Without `--replay-log-dir`, the script runs the TradingAgents graph for each selected trading day and will call the configured LLM provider.
+
+```powershell
+python scripts\research_team_backtest.py --ticker AAPL --start-date 2024-01-01 --end-date 2024-03-29 --holding-period-days 5
+```
+
+Outputs are written under `research_team_backtests/<ticker>_<start>_<end>/` by default:
+
+- `trades.csv`
+- `role_performance.csv`
+- `portfolio_metrics.json`
+- `run_config.json`
+- `research_skillbank.json` for non-dry runs
+
+## Validation
+
+```powershell
+python -m unittest tests.test_research_evolution
+python -m unittest discover -s tests
+```
+
+> Note: this local environment currently prints NumPy 2.x ABI warnings from optional pandas dependencies such as pyarrow/numexpr/bottleneck, but the test suite exits successfully.
+
+---
+
+## Upstream TradingAgents README
+
+<p align="center">
   <img src="assets/TauricResearch.png" style="width: 60%; height: auto;">
 </p>
 

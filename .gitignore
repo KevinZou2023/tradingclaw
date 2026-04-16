@@ -156,6 +156,7 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+.yfinance_cache/
 
 # Spyder project settings
 .spyderproject
@@ -200,6 +201,7 @@ cython_debug/
 #   and can be added to the global gitignore or merged into this file. However, if you prefer, 
 #   you could uncomment the following to ignore the entire vscode folder
 # .vscode/
+.vscode/
 
 # Ruff stuff:
 .ruff_cache/
@@ -216,4 +218,5 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Cache
+research_team_backtests/
 **/data_cache/

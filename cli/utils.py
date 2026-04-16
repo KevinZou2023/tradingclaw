@@ -147,15 +147,32 @@ def _fetch_openrouter_models() -> List[Tuple[str, str]]:
         return []
 
 
+OPENROUTER_RECOMMENDED_MODELS = [
+    ("Qwen Turbo - fastest cheap default", "qwen/qwen-turbo"),
+    ("Qwen 3.5 Flash - stronger cheap fallback", "qwen/qwen3.5-flash-02-23"),
+    ("Gemini 2.5 Flash Lite - cheap long-context fallback", "google/gemini-2.5-flash-lite"),
+    ("DeepSeek V3.2 - cheap quick model", "deepseek/deepseek-v3.2"),
+    ("DeepSeek R1 0528 - reasoning/deep model", "deepseek/deepseek-r1-0528"),
+    ("DeepSeek V3.1 - cheaper fallback", "deepseek/deepseek-chat-v3.1"),
+    ("DeepSeek Chat - V3 fallback", "deepseek/deepseek-chat"),
+]
+
+
 def select_openrouter_model() -> str:
-    """Select an OpenRouter model from the newest available, or enter a custom ID."""
+    """Select an OpenRouter model from recommended options, newest available models, or a custom ID."""
     models = _fetch_openrouter_models()
 
-    choices = [questionary.Choice(name, value=mid) for name, mid in models[:5]]
+    seen = set()
+    choices = []
+    for name, mid in OPENROUTER_RECOMMENDED_MODELS + models[:10]:
+        if mid in seen:
+            continue
+        seen.add(mid)
+        choices.append(questionary.Choice(name, value=mid))
     choices.append(questionary.Choice("Custom model ID", value="custom"))
 
     choice = questionary.select(
-        "Select OpenRouter Model (latest available):",
+        "Select OpenRouter Model:",
         choices=choices,
         instruction="\n- Use arrow keys to navigate\n- Press Enter to select",
         style=questionary.Style([
@@ -167,7 +184,7 @@ def select_openrouter_model() -> str:
 
     if choice is None or choice == "custom":
         return questionary.text(
-            "Enter OpenRouter model ID (e.g. google/gemma-4-26b-a4b-it):",
+            "Enter OpenRouter model ID (e.g. qwen/qwen-turbo):",
             validate=lambda x: len(x.strip()) > 0 or "Please enter a model ID.",
         ).ask().strip()
 

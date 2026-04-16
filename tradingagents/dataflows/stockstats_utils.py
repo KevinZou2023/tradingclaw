@@ -8,6 +8,7 @@ from stockstats import wrap
 from typing import Annotated
 import os
 from .config import get_config
+from .yfinance_proxy import configure_yfinance_proxy
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,7 @@ def yf_retry(func, max_retries=3, base_delay=2.0):
     retry them internally. This wrapper adds retry logic specifically
     for rate limits. Other exceptions propagate immediately.
     """
+    configure_yfinance_proxy()
     for attempt in range(max_retries + 1):
         try:
             return func()
@@ -66,10 +68,8 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
         f"{symbol}-YFin-data-{start_str}-{end_str}.csv",
     )
 
-    if os.path.exists(data_file):
-        data = pd.read_csv(data_file, on_bad_lines="skip")
-    else:
-        data = yf_retry(lambda: yf.download(
+    def download_data() -> pd.DataFrame:
+        downloaded = yf_retry(lambda: yf.download(
             symbol,
             start=start_str,
             end=end_str,
@@ -77,10 +77,20 @@ def load_ohlcv(symbol: str, curr_date: str) -> pd.DataFrame:
             progress=False,
             auto_adjust=True,
         ))
-        data = data.reset_index()
-        data.to_csv(data_file, index=False)
+        downloaded = downloaded.reset_index()
+        downloaded.to_csv(data_file, index=False)
+        return downloaded
+
+    if os.path.exists(data_file):
+        data = pd.read_csv(data_file, on_bad_lines="skip")
+        if data.empty:
+            data = download_data()
+    else:
+        data = download_data()
 
     data = _clean_dataframe(data)
+    if data.empty:
+        data = _clean_dataframe(download_data())
 
     # Filter to curr_date to prevent look-ahead bias in backtesting
     data = data[data["Date"] <= curr_date_dt]
