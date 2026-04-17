@@ -323,7 +323,11 @@ def main() -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     config = build_config(args, output_dir, weights)
-    max_horizon = max([int(key.rstrip("d")) for key in weights] + [args.holding_period_days])
+    baseline_warmup_days = 60
+    max_horizon = max(
+        [int(key.rstrip("d")) for key in weights]
+        + [args.holding_period_days, baseline_warmup_days]
+    )
     price_rows = fetch_price_rows(args.ticker, args.start_date, args.end_date, max_horizon)
     trade_dates = selected_trade_dates(price_rows, args.start_date, args.end_date)
 
