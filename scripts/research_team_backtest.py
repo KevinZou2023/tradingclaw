@@ -29,11 +29,13 @@ from tradingagents.evolution import (
     DEFAULT_HORIZON_WEIGHTS,
     ResearchSkillBank,
     ResearchTeamEvolution,
+    build_technical_baseline_rows,
     compute_asset_returns,
     compute_market_snapshot,
     compute_research_role_scores,
     extract_signal,
     summarize_portfolio_metrics,
+    summarize_technical_baselines,
     weighted_asset_return,
 )
 from tradingagents.evolution.distillation import (
@@ -74,6 +76,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--quick-model", default=None)
     parser.add_argument("--deep-model", default=None)
     parser.add_argument("--backend-url", default=None)
+    parser.add_argument("--llm-timeout", type=float, default=None)
+    parser.add_argument("--llm-max-retries", type=int, default=None)
     parser.add_argument("--max-debate-rounds", type=int, default=None)
     parser.add_argument(
         "--selected-analysts",
@@ -98,6 +102,10 @@ def build_config(args: argparse.Namespace, output_dir: Path, weights: Mapping[st
         config["deep_think_llm"] = args.deep_model
     if args.backend_url:
         config["backend_url"] = args.backend_url
+    if args.llm_timeout is not None:
+        config["llm_timeout"] = args.llm_timeout
+    if args.llm_max_retries is not None:
+        config["llm_max_retries"] = args.llm_max_retries
     if args.max_debate_rounds is not None:
         config["max_debate_rounds"] = args.max_debate_rounds
 
@@ -135,7 +143,17 @@ def _load_cached_price_rows(
                 if not date_value or close_value in (None, ""):
                     continue
                 try:
-                    rows.append({"date": str(date_value)[:10], "close": float(close_value)})
+                    row = {"date": str(date_value)[:10], "close": float(close_value)}
+                    for source, target_key in (
+                        ("Open", "open"),
+                        ("High", "high"),
+                        ("Low", "low"),
+                        ("Volume", "volume"),
+                    ):
+                        value = raw.get(source) or raw.get(target_key)
+                        if value not in (None, ""):
+                            row[target_key] = float(value)
+                    rows.append(row)
                 except ValueError:
                     continue
 
@@ -180,6 +198,10 @@ def fetch_price_rows(
             {
                 "date": row["Date"].strftime("%Y-%m-%d"),
                 "close": float(row["Close"]),
+                "open": float(row["Open"]) if "Open" in row and row["Open"] == row["Open"] else None,
+                "high": float(row["High"]) if "High" in row and row["High"] == row["High"] else None,
+                "low": float(row["Low"]) if "Low" in row and row["Low"] == row["Low"] else None,
+                "volume": float(row["Volume"]) if "Volume" in row and row["Volume"] == row["Volume"] else None,
             }
         )
     return rows
@@ -411,9 +433,22 @@ def main() -> None:
     write_csv(output_dir / "trades.csv", trades)
     write_csv(output_dir / "role_performance.csv", role_rows)
 
-    metrics = summarize_portfolio_metrics(trades)
+    metrics = summarize_portfolio_metrics(trades, holding_period_days=args.holding_period_days)
+    baseline_rows = build_technical_baseline_rows(
+        price_rows,
+        trade_dates,
+        holding_period_days=args.holding_period_days,
+    )
+    baseline_metrics = summarize_technical_baselines(
+        baseline_rows,
+        holding_period_days=args.holding_period_days,
+    )
+    metrics["benchmark_strategies"] = baseline_metrics
+    write_csv(output_dir / "benchmark_strategy_returns.csv", baseline_rows)
     with (output_dir / "portfolio_metrics.json").open("w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2, ensure_ascii=False)
+    with (output_dir / "benchmark_metrics.json").open("w", encoding="utf-8") as f:
+        json.dump(baseline_metrics, f, indent=2, ensure_ascii=False)
 
     run_config = {
         "ticker": args.ticker,

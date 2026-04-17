@@ -22,6 +22,10 @@ def create_distillation_llms(config: Mapping[str, Any]) -> tuple[Any, Any | None
     temperature_supported = True
 
     llm_kwargs = {"temperature": temperature}
+    if config.get("llm_timeout") is not None:
+        llm_kwargs["timeout"] = config["llm_timeout"]
+    if config.get("llm_max_retries") is not None:
+        llm_kwargs["max_retries"] = config["llm_max_retries"]
     for key in (
         "google_thinking_level",
         "openai_reasoning_effort",

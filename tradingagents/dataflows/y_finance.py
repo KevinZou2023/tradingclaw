@@ -15,6 +15,26 @@ def get_YFin_data_online(
     datetime.strptime(start_date, "%Y-%m-%d")
     datetime.strptime(end_date, "%Y-%m-%d")
 
+    try:
+        data = load_ohlcv(symbol.upper(), end_date)
+        mask = (data["Date"] >= pd.to_datetime(start_date)) & (
+            data["Date"] <= pd.to_datetime(end_date)
+        )
+        cached = data.loc[mask].copy()
+        if not cached.empty:
+            numeric_columns = ["Open", "High", "Low", "Close", "Adj Close"]
+            for col in numeric_columns:
+                if col in cached.columns:
+                    cached[col] = cached[col].round(2)
+
+            csv_string = cached.to_csv(index=False)
+            header = f"# Stock data for {symbol.upper()} from {start_date} to {end_date}\n"
+            header += f"# Total records: {len(cached)}\n"
+            header += "# Data source: local Yahoo Finance cache\n\n"
+            return header + csv_string
+    except Exception:
+        pass
+
     # Create ticker object
     ticker = yf.Ticker(symbol.upper())
 

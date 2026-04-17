@@ -154,6 +154,11 @@ class TradingAgentsGraph:
         kwargs = {}
         provider = self.config.get("llm_provider", "").lower()
 
+        if self.config.get("llm_timeout") is not None:
+            kwargs["timeout"] = self.config["llm_timeout"]
+        if self.config.get("llm_max_retries") is not None:
+            kwargs["max_retries"] = self.config["llm_max_retries"]
+
         if provider == "google":
             thinking_level = self.config.get("google_thinking_level")
             if thinking_level:

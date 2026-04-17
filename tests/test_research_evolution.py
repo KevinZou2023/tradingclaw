@@ -4,10 +4,13 @@ from pathlib import Path
 
 from tradingagents.evolution.market_tags import compute_market_snapshot
 from tradingagents.evolution.performance import (
+    build_technical_baseline_rows,
     classify_role_performance,
     compute_asset_returns,
     compute_research_role_scores,
     normalize_horizon_weights,
+    summarize_portfolio_metrics,
+    summarize_technical_baselines,
     weighted_asset_return,
 )
 from tradingagents.evolution.research_team import ResearchTeamEvolution
@@ -54,6 +57,49 @@ class ResearchEvolutionPerformanceTests(unittest.TestCase):
         self.assertEqual(classify_role_performance([-0.004]), "reflection")
         self.assertEqual(classify_role_performance([0.03, -0.03, 0.03]), "conditional")
         self.assertIsNone(classify_role_performance([0.0001, -0.0001]))
+
+    def test_portfolio_metrics_include_annualized_sharpe_and_drawdown(self):
+        metrics = summarize_portfolio_metrics(
+            [
+                {"strategy_return": 0.10, "holding_period_return": 0.10},
+                {"strategy_return": -0.05, "holding_period_return": -0.05},
+                {"strategy_return": 0.02, "holding_period_return": 0.02},
+            ],
+            holding_period_days=5,
+        )
+
+        self.assertAlmostEqual(metrics["cumulative_strategy_return"], 0.0659)
+        self.assertIsNotNone(metrics["annualized_return"])
+        self.assertIsNotNone(metrics["sharpe_ratio"])
+        self.assertLess(metrics["max_drawdown"], 0)
+        self.assertAlmostEqual(metrics["max_drawdown_abs"], 0.05)
+
+    def test_technical_baseline_rows_and_metrics(self):
+        rows = []
+        for idx in range(70):
+            close = 100.0 + idx
+            rows.append(
+                {
+                    "date": f"2024-03-{idx + 1:02d}",
+                    "open": close - 0.5,
+                    "high": close + 1.0,
+                    "low": close - 1.0,
+                    "close": close,
+                    "volume": 1000,
+                }
+            )
+        trade_dates = [row["date"] for row in rows[50:55]]
+
+        baseline_rows = build_technical_baseline_rows(rows, trade_dates, holding_period_days=5)
+        metrics = summarize_technical_baselines(baseline_rows, holding_period_days=5)
+
+        self.assertEqual(len(baseline_rows), len(trade_dates) * 5)
+        self.assertIn("buy_and_hold", metrics)
+        self.assertIn("macd", metrics)
+        self.assertIn("kdj_rsi", metrics)
+        self.assertIn("zmr", metrics)
+        self.assertIn("sma", metrics)
+        self.assertGreater(metrics["buy_and_hold"]["cumulative_strategy_return"], 0)
 
 
 class ResearchEvolutionMarketTagTests(unittest.TestCase):

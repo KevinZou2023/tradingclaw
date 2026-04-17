@@ -90,6 +90,14 @@ def _row_close(row: Mapping[str, Any]) -> float:
     return float(close)
 
 
+def _row_value(row: Mapping[str, Any], *keys: str, default: Optional[float] = None) -> Optional[float]:
+    for key in keys:
+        value = row.get(key)
+        if value is not None and value != "":
+            return float(value)
+    return default
+
+
 def find_price_index(price_rows: Sequence[Mapping[str, Any]], trade_date: str) -> Optional[int]:
     """Find the price row index for an exact trading date."""
     target = str(trade_date)
@@ -245,8 +253,54 @@ def classify_role_performance(
     return None
 
 
-def summarize_portfolio_metrics(trades: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """Produce simple summary metrics for the research backtest output."""
+def summarize_return_series(
+    returns: Sequence[float],
+    periods_per_year: float = 252.0,
+) -> Dict[str, Any]:
+    """Summarize a sequence of strategy returns."""
+    values = [float(value) for value in returns if value is not None]
+    cumulative_return = 1.0
+    equity_curve = [1.0]
+    peak = 1.0
+    max_drawdown = 0.0
+
+    for value in values:
+        cumulative_return *= 1.0 + value
+        equity_curve.append(cumulative_return)
+        peak = max(peak, cumulative_return)
+        if peak > 0:
+            max_drawdown = min(max_drawdown, (cumulative_return / peak) - 1.0)
+
+    mean_return = statistics.fmean(values) if values else None
+    volatility = statistics.pstdev(values) if len(values) > 1 else None
+    sharpe_ratio = None
+    if mean_return is not None and volatility and volatility > 0:
+        sharpe_ratio = (mean_return / volatility) * (periods_per_year ** 0.5)
+
+    annualized_return = None
+    if values and cumulative_return > 0:
+        annualized_return = cumulative_return ** (periods_per_year / len(values)) - 1.0
+
+    return {
+        "trade_count": len(values),
+        "mean_strategy_return": mean_return,
+        "cumulative_strategy_return": cumulative_return - 1.0 if values else None,
+        "annualized_return": annualized_return,
+        "annualized_volatility": volatility * (periods_per_year ** 0.5) if volatility is not None else None,
+        "sharpe_ratio": sharpe_ratio,
+        "max_drawdown": max_drawdown if values else None,
+        "max_drawdown_abs": abs(max_drawdown) if values else None,
+        "positive_strategy_trades": sum(1 for value in values if value > 0),
+        "periods_per_year": periods_per_year,
+        "equity_final": cumulative_return if values else None,
+    }
+
+
+def summarize_portfolio_metrics(
+    trades: Sequence[Mapping[str, Any]],
+    holding_period_days: int = 1,
+) -> Dict[str, Any]:
+    """Produce summary metrics for the research backtest output."""
     strategy_returns = [
         float(trade["strategy_return"])
         for trade in trades
@@ -257,19 +311,204 @@ def summarize_portfolio_metrics(trades: Sequence[Mapping[str, Any]]) -> Dict[str
         for trade in trades
         if trade.get("holding_period_return") is not None
     ]
+    periods_per_year = 252.0 / max(1, int(holding_period_days))
+    metrics = summarize_return_series(strategy_returns, periods_per_year=periods_per_year)
+    metrics["mean_holding_period_return"] = (
+        statistics.fmean(holding_returns) if holding_returns else None
+    )
 
-    cumulative_strategy_return = 1.0
-    for value in strategy_returns:
-        cumulative_strategy_return *= 1.0 + value
+    return metrics
 
+
+def _sma(values: Sequence[float], idx: int, window: int) -> Optional[float]:
+    if idx + 1 < window:
+        return None
+    return statistics.fmean(values[idx - window + 1 : idx + 1])
+
+
+def _ema_series(values: Sequence[float], window: int) -> List[Optional[float]]:
+    if not values:
+        return []
+    alpha = 2.0 / (window + 1.0)
+    ema_values: List[Optional[float]] = []
+    ema = float(values[0])
+    for value in values:
+        ema = alpha * float(value) + (1.0 - alpha) * ema
+        ema_values.append(ema)
+    return ema_values
+
+
+def _rsi(values: Sequence[float], idx: int, period: int = 14) -> Optional[float]:
+    if idx < period:
+        return None
+    gains = []
+    losses = []
+    for pos in range(idx - period + 1, idx + 1):
+        change = values[pos] - values[pos - 1]
+        gains.append(max(change, 0.0))
+        losses.append(max(-change, 0.0))
+    avg_gain = statistics.fmean(gains)
+    avg_loss = statistics.fmean(losses)
+    if avg_loss == 0:
+        return 100.0
+    rs = avg_gain / avg_loss
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
+def _kdj(
+    highs: Sequence[float],
+    lows: Sequence[float],
+    closes: Sequence[float],
+    idx: int,
+    period: int = 9,
+) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    if idx + 1 < period:
+        return None, None, None
+    k = 50.0
+    d = 50.0
+    for pos in range(period - 1, idx + 1):
+        high = max(highs[pos - period + 1 : pos + 1])
+        low = min(lows[pos - period + 1 : pos + 1])
+        rsv = 50.0 if high == low else ((closes[pos] - low) / (high - low)) * 100.0
+        k = (2.0 / 3.0) * k + (1.0 / 3.0) * rsv
+        d = (2.0 / 3.0) * d + (1.0 / 3.0) * k
+    j = 3.0 * k - 2.0 * d
+    return k, d, j
+
+
+def _signal_from_exposure(exposure: float) -> str:
+    if exposure >= 1.0:
+        return "BUY"
+    if exposure > 0:
+        return "OVERWEIGHT"
+    if exposure <= -1.0:
+        return "SELL"
+    if exposure < 0:
+        return "UNDERWEIGHT"
+    return "HOLD"
+
+
+def technical_baseline_exposures(price_rows: Sequence[Mapping[str, Any]]) -> Dict[str, List[float]]:
+    """Generate simple technical baseline exposures from close/high/low history."""
+    closes = [_row_close(row) for row in price_rows]
+    highs = [
+        _row_value(row, "high", "High", default=closes[idx]) or closes[idx]
+        for idx, row in enumerate(price_rows)
+    ]
+    lows = [
+        _row_value(row, "low", "Low", default=closes[idx]) or closes[idx]
+        for idx, row in enumerate(price_rows)
+    ]
+
+    ema12 = _ema_series(closes, 12)
+    ema26 = _ema_series(closes, 26)
+    macd_line = [
+        (ema12[idx] - ema26[idx]) if ema12[idx] is not None and ema26[idx] is not None else None
+        for idx in range(len(closes))
+    ]
+    macd_values = [value if value is not None else 0.0 for value in macd_line]
+    macd_signal = _ema_series(macd_values, 9)
+
+    exposures = {
+        "buy_and_hold": [],
+        "macd": [],
+        "kdj_rsi": [],
+        "zmr": [],
+        "sma": [],
+    }
+
+    for idx, close in enumerate(closes):
+        exposures["buy_and_hold"].append(1.0)
+
+        if idx >= 26 and macd_line[idx] is not None and macd_signal[idx] is not None:
+            exposures["macd"].append(1.0 if macd_line[idx] > macd_signal[idx] else -1.0)
+        else:
+            exposures["macd"].append(0.0)
+
+        k, d, _j = _kdj(highs, lows, closes, idx)
+        rsi_value = _rsi(closes, idx)
+        if k is None or d is None or rsi_value is None:
+            exposures["kdj_rsi"].append(0.0)
+        elif k > d and 50.0 <= rsi_value <= 75.0:
+            exposures["kdj_rsi"].append(1.0)
+        elif k < d and (rsi_value < 50.0 or rsi_value > 75.0):
+            exposures["kdj_rsi"].append(-1.0)
+        else:
+            exposures["kdj_rsi"].append(0.0)
+
+        mean20 = _sma(closes, idx, 20)
+        if idx + 1 >= 20 and mean20 is not None:
+            window = closes[idx - 19 : idx + 1]
+            std20 = statistics.pstdev(window)
+            zscore = 0.0 if std20 == 0 else (close - mean20) / std20
+            if zscore <= -1.0:
+                exposures["zmr"].append(1.0)
+            elif zscore >= 1.0:
+                exposures["zmr"].append(-1.0)
+            else:
+                exposures["zmr"].append(0.0)
+        else:
+            exposures["zmr"].append(0.0)
+
+        sma20 = _sma(closes, idx, 20)
+        sma50 = _sma(closes, idx, 50)
+        if sma20 is not None and sma50 is not None:
+            exposures["sma"].append(1.0 if sma20 > sma50 else -1.0)
+        else:
+            exposures["sma"].append(0.0)
+
+    return exposures
+
+
+def build_technical_baseline_rows(
+    price_rows: Sequence[Mapping[str, Any]],
+    trade_dates: Sequence[str],
+    holding_period_days: int = 5,
+) -> List[Dict[str, Any]]:
+    """Create per-date returns for benchmark strategies under the same holding-period convention."""
+    exposures_by_strategy = technical_baseline_exposures(price_rows)
+    rows: List[Dict[str, Any]] = []
+    for trade_date in trade_dates:
+        idx = find_price_index(price_rows, trade_date)
+        if idx is None:
+            continue
+        price_return = compute_asset_returns(
+            price_rows,
+            trade_date,
+            horizons=(holding_period_days,),
+            holding_period_days=holding_period_days,
+        )
+        holding_return = price_return.get("holding_period_return")
+        if holding_return is None:
+            continue
+        for strategy, exposures in exposures_by_strategy.items():
+            exposure = exposures[idx]
+            rows.append(
+                {
+                    "strategy": strategy,
+                    "analysis_date": trade_date,
+                    "exit_date": price_return.get("exit_date"),
+                    "exposure": exposure,
+                    "signal": _signal_from_exposure(exposure),
+                    "holding_period_return": holding_return,
+                    "strategy_return": exposure * float(holding_return),
+                }
+            )
+    return rows
+
+
+def summarize_technical_baselines(
+    baseline_rows: Sequence[Mapping[str, Any]],
+    holding_period_days: int = 5,
+) -> Dict[str, Any]:
+    """Summarize each technical benchmark strategy."""
+    periods_per_year = 252.0 / max(1, int(holding_period_days))
+    grouped: Dict[str, List[float]] = {}
+    for row in baseline_rows:
+        grouped.setdefault(str(row["strategy"]), []).append(float(row["strategy_return"]))
     return {
-        "trade_count": len(trades),
-        "mean_strategy_return": statistics.fmean(strategy_returns) if strategy_returns else None,
-        "mean_holding_period_return": statistics.fmean(holding_returns) if holding_returns else None,
-        "cumulative_strategy_return": cumulative_strategy_return - 1.0
-        if strategy_returns
-        else None,
-        "positive_strategy_trades": sum(1 for value in strategy_returns if value > 0),
+        strategy: summarize_return_series(values, periods_per_year=periods_per_year)
+        for strategy, values in sorted(grouped.items())
     }
 
 
