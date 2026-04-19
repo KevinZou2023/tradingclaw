@@ -1,9 +1,14 @@
-"""Research Team evolution orchestration.
+"""Agent evolution orchestration (v3-capable).
 
-V2 architecture: trades are buffered during rollout; skill distillation runs as
-a batch operation at the validation epoch boundary, following SkillRL's
-differential processing (positive from top-K winners, reflection from bottom-K
-losers, conditional from high-variance groups).
+V3 extends the v2 architecture by adding 5 trading-layer roles
+(trader / aggressive / neutral / conservative / portfolio_manager) alongside
+the original 3 research-layer roles (bull / bear / research_manager). The
+controller runs the same buffer → validation-epoch → batch-distill flow for
+every enabled role.
+
+Role subset used on any given run is driven by `evolving_roles` config
+(defaults to all 8). In v3 experiments, research-team skills are disabled at
+the graph level but role scoring still happens for observability.
 """
 
 from __future__ import annotations
@@ -16,23 +21,42 @@ from .skillbank import ResearchSkillBank
 
 
 RESEARCH_ROLES = ("bull", "bear", "research_manager")
+TRADING_ROLES = ("trader", "aggressive", "neutral", "conservative", "portfolio_manager")
+ALL_ROLES = RESEARCH_ROLES + TRADING_ROLES
 
 
 def extract_role_outputs(final_state: Mapping[str, Any]) -> Dict[str, str]:
-    debate_state = final_state.get("investment_debate_state", {}) or {}
+    """Pull the textual output of every agent role from the graph's final state."""
+    debate = final_state.get("investment_debate_state", {}) or {}
+    risk = final_state.get("risk_debate_state", {}) or {}
     return {
-        "bull": str(debate_state.get("bull_history", "")),
-        "bear": str(debate_state.get("bear_history", "")),
-        "research_manager": str(debate_state.get("judge_decision", "") or final_state.get("investment_plan", "")),
+        # research team
+        "bull": str(debate.get("bull_history", "")),
+        "bear": str(debate.get("bear_history", "")),
+        "research_manager": str(
+            debate.get("judge_decision", "") or final_state.get("investment_plan", "")
+        ),
+        # trading team
+        "trader": str(final_state.get("trader_investment_plan", "")),
+        "aggressive": str(risk.get("aggressive_history", "")),
+        "neutral": str(risk.get("neutral_history", "")),
+        "conservative": str(risk.get("conservative_history", "")),
+        "portfolio_manager": str(
+            final_state.get("final_trade_decision", "")
+            or risk.get("judge_decision", "")
+        ),
     }
 
 
-def extract_retrieved_skill_ids(final_state: Mapping[str, Any]) -> Dict[str, Iterable[str]]:
-    ids = final_state.get("research_skill_ids", {}) or {}
-    return {
-        role: list(ids.get(role, []))
-        for role in RESEARCH_ROLES
-    }
+def extract_retrieved_skill_ids(final_state: Mapping[str, Any]) -> Dict[str, List[str]]:
+    """Combine research_skill_ids + trading_skill_ids from state into one dict keyed by role."""
+    research_ids = final_state.get("research_skill_ids", {}) or {}
+    trading_ids = final_state.get("trading_skill_ids", {}) or {}
+    out: Dict[str, List[str]] = {}
+    for role in ALL_ROLES:
+        ids = research_ids.get(role) if role in RESEARCH_ROLES else trading_ids.get(role)
+        out[role] = list(ids or [])
+    return out
 
 
 def _tag_key(market_tags: Iterable[str] | None) -> str:
@@ -57,9 +81,16 @@ class ResearchTeamEvolution:
         self.batch_distiller = batch_distiller
         self.config = dict(config)
         self.role_score_history: Dict[str, List[float]] = defaultdict(list)
-        # Buffered trade examples for batch distillation.
         self.trade_buffer: List[Dict[str, Any]] = []
         self.distillation_log: List[Dict[str, Any]] = []
+
+    def _evolving_roles(self) -> tuple:
+        raw = self.config.get("evolving_roles")
+        if not raw:
+            return ALL_ROLES
+        if isinstance(raw, str):
+            return tuple(r.strip() for r in raw.split(",") if r.strip())
+        return tuple(raw)
 
     def process_closed_trade(
         self,
@@ -67,30 +98,22 @@ class ResearchTeamEvolution:
         final_state: Mapping[str, Any],
         dry_run: bool = False,
     ) -> Dict[str, Optional[str]]:
-        """Record per-regime stats on retrieved skills and buffer the trade.
-
-        In v2 this does NOT distill per-trade. Distillation runs in
-        `flush_validation_epoch` at batch boundaries or end-of-run.
-        """
+        """Buffer the closed trade; record per-regime stats on retrieved skills."""
         role_outputs = extract_role_outputs(final_state)
         retrieved_ids = extract_retrieved_skill_ids(final_state)
-        role_scores = {
-            "bull": float(trade_record.get("bull_score", 0.0)),
-            "bear": float(trade_record.get("bear_score", 0.0)),
-            "research_manager": float(trade_record.get("research_manager_score", 0.0)),
-        }
+        role_scores: Dict[str, float] = {}
+        for role in ALL_ROLES:
+            role_scores[role] = float(trade_record.get(f"{role}_score", 0.0))
 
-        # Legacy: track role score history for observability; classifications in v2 are computed per-batch.
-        for role in RESEARCH_ROLES:
+        for role in ALL_ROLES:
             self.role_score_history[role].append(role_scores[role])
 
         if dry_run:
-            return {role: None for role in RESEARCH_ROLES}
+            return {role: None for role in ALL_ROLES}
 
         market_tags = list((trade_record.get("market_snapshot") or {}).get("market_tags", []))
         self.skillbank.record_skill_results(retrieved_ids, role_scores, market_tags=market_tags)
 
-        # Buffer the trade for the next validation epoch.
         self.trade_buffer.append(
             {
                 "trade_id": trade_record.get("trade_id"),
@@ -103,40 +126,35 @@ class ResearchTeamEvolution:
             }
         )
 
-        # Periodic flush if configured.
         flush_every = int(self.config.get("research_batch_flush_every", 0) or 0)
         if flush_every > 0 and len(self.trade_buffer) >= flush_every:
             self.flush_validation_epoch(force=False)
 
         self.skillbank.save()
-        return {role: None for role in RESEARCH_ROLES}
-
-    # ------------------------------------------------------------------ batch
+        return {role: None for role in ALL_ROLES}
 
     def flush_validation_epoch(self, force: bool = False) -> List[Dict[str, Any]]:
-        """Analyse buffered trades and trigger batch distillation per (role, tag_key).
-
-        Returns a list of distillation events (for logging/inspection).
-        """
+        """Batch-distill skills for every enabled (role, tag_key) group."""
         events: List[Dict[str, Any]] = []
         if not self.trade_buffer:
             return events
         if self.batch_distiller is None:
-            # Nothing to distill with; clear buffer to avoid unbounded growth.
             self.trade_buffer.clear()
             return events
 
+        evolving = self._evolving_roles()
         min_samples = int(self.config.get("research_batch_min_samples", 3))
         exemplar_count = int(self.config.get("research_batch_exemplar_count", 3))
         high_threshold = float(self.config.get("research_high_score_threshold", 0.002))
         low_threshold = float(self.config.get("research_low_score_threshold", -0.002))
         volatility_threshold = float(self.config.get("research_volatility_threshold", 0.01))
 
-        # Group by (role, tag_key).
         groups: Dict[tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
         for example in self.trade_buffer:
             tag_key = example["tag_key"]
-            for role in RESEARCH_ROLES:
+            for role in evolving:
+                if role not in ALL_ROLES:
+                    continue
                 groups[(role, tag_key)].append(
                     {
                         **example,
@@ -219,14 +237,6 @@ class ResearchTeamEvolution:
         low_threshold: float,
         volatility_threshold: float,
     ) -> Optional[str]:
-        """Map group stats to a skill kind.
-
-        Priority:
-          - high variance → conditional (surface the regime-splitting condition)
-          - consistent wins → positive
-          - consistent losses → reflection
-          - otherwise no distillation (signal too weak)
-        """
         if std_score > volatility_threshold:
             return "conditional"
         if mean_score > high_threshold:
@@ -246,7 +256,6 @@ class ResearchTeamEvolution:
             return sorted_by_score[:exemplar_count]
         if kind == "reflection":
             return sorted_by_score[-exemplar_count:]
-        # Conditional: mix top and bottom to surface the regime boundary.
         half = max(1, exemplar_count // 2)
         tops = sorted_by_score[:half]
         bottoms = sorted_by_score[-(exemplar_count - half):]

@@ -28,6 +28,14 @@ ANALYST_TO_REPORT = {
 
 REPORT_FIELDS = tuple(ANALYST_TO_REPORT.values())
 
+# Research-team output fields that are ALSO deterministic given (ticker, date,
+# model) when research-team skills are disabled (v3 mode). Caching these makes
+# v3 iteration ~2-3h instead of ~9h because Bull/Bear/Research-Manager LLM
+# calls are also skipped on cache hits.
+RESEARCH_PLAN_FIELDS = ("investment_plan",)
+
+ALL_CACHE_FIELDS = REPORT_FIELDS + RESEARCH_PLAN_FIELDS
+
 
 def _safe_slug(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", str(value or "default"))
@@ -73,20 +81,21 @@ class AnalystCache:
             return None
 
         reports = payload.get("reports") or {}
-        # Require at least one non-empty report to count as a valid hit.
+        # Require at least one non-empty analyst report to count as a valid hit
+        # (research_plan alone is not sufficient to trust the cache).
         if not any(reports.get(field) for field in REPORT_FIELDS):
             self._stats["misses"] += 1
             return None
         self._stats["hits"] += 1
-        return {field: str(reports.get(field, "") or "") for field in REPORT_FIELDS}
+        return {field: str(reports.get(field, "") or "") for field in ALL_CACHE_FIELDS}
 
     def set(self, ticker: str, date: str, reports: Mapping[str, str]) -> bool:
         """Persist only if at least one report field is non-empty. Returns True if written."""
         cleaned = {
             field: str(reports.get(field, "") or "")
-            for field in REPORT_FIELDS
+            for field in ALL_CACHE_FIELDS
         }
-        if not any(cleaned.values()):
+        if not any(cleaned.get(field) for field in REPORT_FIELDS):
             return False
         path = self._cache_path(ticker, date)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -113,17 +122,30 @@ class AnalystCache:
 def build_state_overrides(
     cached_reports: Optional[Mapping[str, str]],
     base_overrides: Optional[Mapping[str, Any]] = None,
+    include_research_plan: bool = True,
 ) -> Dict[str, Any]:
-    """Merge cached reports into a state_overrides dict for graph.propagate."""
+    """Merge cached reports into a state_overrides dict for graph.propagate.
+
+    When include_research_plan=True (v3 mode with research-team skills disabled),
+    also pre-populate investment_plan from cache so Bull/Bear/Research-Manager
+    nodes can short-circuit the same way analysts do.
+    """
     overrides: Dict[str, Any] = dict(base_overrides or {})
     if cached_reports:
         for field in REPORT_FIELDS:
             if cached_reports.get(field):
                 overrides[field] = cached_reports[field]
         overrides["_use_cached_reports"] = True
+        if include_research_plan:
+            for field in RESEARCH_PLAN_FIELDS:
+                if cached_reports.get(field):
+                    overrides[field] = cached_reports[field]
+            overrides["_use_cached_research_plan"] = any(
+                cached_reports.get(f) for f in RESEARCH_PLAN_FIELDS
+            )
     return overrides
 
 
 def extract_reports_for_cache(final_state: Mapping[str, Any]) -> Dict[str, str]:
-    """Pull the four analyst report fields out of a final_state for caching."""
-    return {field: str(final_state.get(field, "") or "") for field in REPORT_FIELDS}
+    """Pull analyst reports + research investment_plan out of final_state for caching."""
+    return {field: str(final_state.get(field, "") or "") for field in ALL_CACHE_FIELDS}

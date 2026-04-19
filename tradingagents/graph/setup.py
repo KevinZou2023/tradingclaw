@@ -88,24 +88,44 @@ class GraphSetup:
             delete_nodes["fundamentals"] = create_msg_delete()
             tool_nodes["fundamentals"] = self.tool_nodes["fundamentals"]
 
+        # Gate skillbank visibility per team so v3 can evolve only the trading layer.
+        research_skillbank = (
+            self.research_skillbank
+            if self.config.get("research_team_skills_enabled", True)
+            else None
+        )
+        trading_skillbank = (
+            self.research_skillbank
+            if self.config.get("trading_team_skills_enabled", False)
+            else None
+        )
+
         # Create researcher and manager nodes
         bull_researcher_node = create_bull_researcher(
-            self.quick_thinking_llm, self.bull_memory, self.research_skillbank, self.config
+            self.quick_thinking_llm, self.bull_memory, research_skillbank, self.config
         )
         bear_researcher_node = create_bear_researcher(
-            self.quick_thinking_llm, self.bear_memory, self.research_skillbank, self.config
+            self.quick_thinking_llm, self.bear_memory, research_skillbank, self.config
         )
         research_manager_node = create_research_manager(
-            self.deep_thinking_llm, self.invest_judge_memory, self.research_skillbank, self.config
+            self.deep_thinking_llm, self.invest_judge_memory, research_skillbank, self.config
         )
-        trader_node = create_trader(self.quick_thinking_llm, self.trader_memory)
+        trader_node = create_trader(
+            self.quick_thinking_llm, self.trader_memory, trading_skillbank, self.config
+        )
 
         # Create risk analysis nodes
-        aggressive_analyst = create_aggressive_debator(self.quick_thinking_llm)
-        neutral_analyst = create_neutral_debator(self.quick_thinking_llm)
-        conservative_analyst = create_conservative_debator(self.quick_thinking_llm)
+        aggressive_analyst = create_aggressive_debator(
+            self.quick_thinking_llm, trading_skillbank, self.config
+        )
+        neutral_analyst = create_neutral_debator(
+            self.quick_thinking_llm, trading_skillbank, self.config
+        )
+        conservative_analyst = create_conservative_debator(
+            self.quick_thinking_llm, trading_skillbank, self.config
+        )
         portfolio_manager_node = create_portfolio_manager(
-            self.deep_thinking_llm, self.portfolio_manager_memory
+            self.deep_thinking_llm, self.portfolio_manager_memory, trading_skillbank, self.config
         )
 
         # Create workflow

@@ -1,3 +1,4 @@
+from langchain_core.messages import AIMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from tradingagents.agents.utils.agent_utils import (
     build_instrument_context,
@@ -14,7 +15,7 @@ from tradingagents.dataflows.config import get_config
 def create_fundamentals_analyst(llm):
     def fundamentals_analyst_node(state):
         if state.get("_use_cached_reports") and state.get("fundamentals_report"):
-            return {}
+            return {"messages": [AIMessage(content="(fundamentals report from cache)")]}
         current_date = state["trade_date"]
         instrument_context = build_instrument_context(state["company_of_interest"])
 

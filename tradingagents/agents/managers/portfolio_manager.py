@@ -1,7 +1,7 @@
 from tradingagents.agents.utils.agent_utils import build_instrument_context, get_language_instruction
 
 
-def create_portfolio_manager(llm, memory):
+def create_portfolio_manager(llm, memory, skillbank=None, config=None):
     def portfolio_manager_node(state) -> dict:
 
         instrument_context = build_instrument_context(state["company_of_interest"])
@@ -22,6 +22,21 @@ def create_portfolio_manager(llm, memory):
         for i, rec in enumerate(past_memories, 1):
             past_memory_str += rec["recommendation"] + "\n\n"
 
+        # v3: trading-layer skill injection
+        skill_context = ""
+        skill_ids = []
+        if skillbank is not None:
+            snapshot = state.get("market_snapshot") or {}
+            market_tags = snapshot.get("market_tags", [])
+            tool_signals = snapshot.get("tool_signals") or {}
+            skill_context, skill_ids = skillbank.format_prompt_context(
+                "portfolio_manager",
+                f"{trader_plan}\n\n{history}",
+                market_tags=market_tags,
+                k=(config or {}).get("research_skill_retrieval_k", 3),
+                tool_signals=tool_signals,
+            )
+
         prompt = f"""As the Portfolio Manager, synthesize the risk analysts' debate and deliver the final trading decision.
 
 {instrument_context}
@@ -39,6 +54,8 @@ def create_portfolio_manager(llm, memory):
 - Research Manager's investment plan: **{research_plan}**
 - Trader's transaction proposal: **{trader_plan}**
 - Lessons from past decisions: **{past_memory_str}**
+
+{skill_context}
 
 **Required Output Structure:**
 1. **Rating**: State one of Buy / Overweight / Hold / Underweight / Sell.
@@ -69,9 +86,14 @@ Be decisive and ground every conclusion in specific evidence from the analysts.{
             "count": risk_debate_state["count"],
         }
 
+        trading_skill_ids = dict(state.get("trading_skill_ids", {}) or {})
+        if skill_ids:
+            trading_skill_ids["portfolio_manager"] = skill_ids
+
         return {
             "risk_debate_state": new_risk_debate_state,
             "final_trade_decision": response.content,
+            "trading_skill_ids": trading_skill_ids,
         }
 
     return portfolio_manager_node

@@ -1,3 +1,4 @@
+from langchain_core.messages import AIMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from tradingagents.agents.utils.agent_utils import (
     build_instrument_context,
@@ -12,7 +13,9 @@ def create_market_analyst(llm):
 
     def market_analyst_node(state):
         if state.get("_use_cached_reports") and state.get("market_report"):
-            return {}
+            # Emit a tool-call-free AIMessage so conditional_logic.should_continue_market
+            # (which calls last_message.tool_calls) still finds an AIMessage to inspect.
+            return {"messages": [AIMessage(content="(market report from cache)")]}
         current_date = state["trade_date"]
         instrument_context = build_instrument_context(state["company_of_interest"])
 

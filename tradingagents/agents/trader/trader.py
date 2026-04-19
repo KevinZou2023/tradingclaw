@@ -3,7 +3,7 @@ import functools
 from tradingagents.agents.utils.agent_utils import build_instrument_context
 
 
-def create_trader(llm, memory):
+def create_trader(llm, memory, skillbank=None, config=None):
     def trader_node(state, name):
         company_name = state["company_of_interest"]
         instrument_context = build_instrument_context(company_name)
@@ -23,6 +23,21 @@ def create_trader(llm, memory):
         else:
             past_memory_str = "No past memories found."
 
+        # v3: trading-layer skill injection
+        skill_context = ""
+        skill_ids = []
+        if skillbank is not None:
+            snapshot = state.get("market_snapshot") or {}
+            market_tags = snapshot.get("market_tags", [])
+            tool_signals = snapshot.get("tool_signals") or {}
+            skill_context, skill_ids = skillbank.format_prompt_context(
+                "trader",
+                investment_plan,
+                market_tags=market_tags,
+                k=(config or {}).get("research_skill_retrieval_k", 3),
+                tool_signals=tool_signals,
+            )
+
         context = {
             "role": "user",
             "content": f"Based on a comprehensive analysis by a team of analysts, here is an investment plan tailored for {company_name}. {instrument_context} This plan incorporates insights from current technical market trends, macroeconomic indicators, and social media sentiment. Use this plan as a foundation for evaluating your next trading decision.\n\nProposed Investment Plan: {investment_plan}\n\nLeverage these insights to make an informed and strategic decision.",
@@ -31,17 +46,23 @@ def create_trader(llm, memory):
         messages = [
             {
                 "role": "system",
-                "content": f"""You are a trading agent analyzing market data to make investment decisions. Based on your analysis, provide a specific recommendation to buy, sell, or hold. End with a firm decision and always conclude your response with 'FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL**' to confirm your recommendation. Apply lessons from past decisions to strengthen your analysis. Here are reflections from similar situations you traded in and the lessons learned: {past_memory_str}""",
+                "content": f"""You are a trading agent analyzing market data to make investment decisions. Based on your analysis, provide a specific recommendation to buy, sell, or hold. End with a firm decision and always conclude your response with 'FINAL TRANSACTION PROPOSAL: **BUY/HOLD/SELL**' to confirm your recommendation. Apply lessons from past decisions to strengthen your analysis. Here are reflections from similar situations you traded in and the lessons learned: {past_memory_str}
+{skill_context}""",
             },
             context,
         ]
 
         result = llm.invoke(messages)
 
+        trading_skill_ids = dict(state.get("trading_skill_ids", {}) or {})
+        if skill_ids:
+            trading_skill_ids["trader"] = skill_ids
+
         return {
             "messages": [result],
             "trader_investment_plan": result.content,
             "sender": name,
+            "trading_skill_ids": trading_skill_ids,
         }
 
     return functools.partial(trader_node, name="Trader")

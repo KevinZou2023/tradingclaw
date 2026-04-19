@@ -8,12 +8,20 @@ from tradingagents.evolution.performance import (
     classify_role_performance,
     compute_asset_returns,
     compute_research_role_scores,
+    compute_trading_role_scores,
     normalize_horizon_weights,
     summarize_portfolio_metrics,
     summarize_technical_baselines,
     weighted_asset_return,
 )
-from tradingagents.evolution.research_team import ResearchTeamEvolution
+from tradingagents.evolution.research_team import (
+    ALL_ROLES,
+    RESEARCH_ROLES,
+    TRADING_ROLES,
+    ResearchTeamEvolution,
+    extract_retrieved_skill_ids,
+    extract_role_outputs,
+)
 from tradingagents.evolution.skillbank import ResearchSkillBank
 
 
@@ -451,6 +459,124 @@ class ResearchSkillBankTests(unittest.TestCase):
             ids = {s["id"] for s in bank.retrieve("bull", "uptrend momentum", k=5)}
             self.assertIn(good["id"], ids)
             self.assertNotIn(bad["id"], ids)
+
+
+class V3TradingRoleTests(unittest.TestCase):
+    def test_all_8_roles_defined(self):
+        self.assertEqual(RESEARCH_ROLES, ("bull", "bear", "research_manager"))
+        self.assertEqual(
+            TRADING_ROLES,
+            ("trader", "aggressive", "neutral", "conservative", "portfolio_manager"),
+        )
+        self.assertEqual(len(ALL_ROLES), 8)
+
+    def test_role_labels_cover_all_8_roles(self):
+        from tradingagents.evolution.skillbank import ROLE_LABELS
+        for role in ALL_ROLES:
+            self.assertIn(role, ROLE_LABELS)
+
+    def test_compute_trading_role_scores_bull_market(self):
+        # Strategy gained 5%, market weighted return +5%, final signal BUY
+        scores = compute_trading_role_scores(
+            strategy_return=0.05,
+            weighted_return=0.05,
+            final_signal="BUY",
+            hold_band=0.002,
+        )
+        # Trader + PM directly scored by PnL
+        self.assertAlmostEqual(scores["trader"]["score"], 0.05)
+        self.assertAlmostEqual(scores["portfolio_manager"]["score"], 0.05)
+        # Aggressive was right: final=BUY (upside captured) and market +5%
+        self.assertGreater(scores["aggressive"]["score"], 0)
+        # Conservative was wrong to push for defense
+        self.assertLess(scores["conservative"]["score"], 0)
+        # Neutral penalised because realized move was large
+        self.assertLess(scores["neutral"]["score"], 0)
+
+    def test_compute_trading_role_scores_bear_market(self):
+        scores = compute_trading_role_scores(
+            strategy_return=0.05,  # trader sold, market down, gained
+            weighted_return=-0.05,
+            final_signal="SELL",
+            hold_band=0.002,
+        )
+        self.assertAlmostEqual(scores["trader"]["score"], 0.05)
+        # Conservative rewarded: final=SELL (defensive) and market went down
+        self.assertGreater(scores["conservative"]["score"], 0)
+        # Aggressive was wrong to push upside
+        self.assertLess(scores["aggressive"]["score"], 0)
+
+    def test_compute_trading_role_scores_flat_market_favors_neutral(self):
+        scores = compute_trading_role_scores(
+            strategy_return=0.0,
+            weighted_return=0.0005,   # smaller than default hold_band=0.002
+            final_signal="HOLD",
+            hold_band=0.002,
+        )
+        # Neutral wins when market stays in hold_band
+        self.assertGreater(scores["neutral"]["score"], 0)
+
+    def test_general_skills_seeds_all_8_role_families(self):
+        from tradingagents.evolution.skillbank import DEFAULT_GENERAL_SKILLS_PATH
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bank = ResearchSkillBank(
+                Path(tmp) / "skills.json",
+                prefer_embedding=False,
+                general_skills_path=DEFAULT_GENERAL_SKILLS_PATH,
+            )
+            by_role = {}
+            for skill in bank.skills:
+                if skill.get("kind") != "general":
+                    continue
+                by_role.setdefault(skill["role"], []).append(skill)
+            # v2 lineage: bull 5 / bear 5 / research_manager 6
+            self.assertEqual(len(by_role["bull"]), 5)
+            self.assertEqual(len(by_role["bear"]), 5)
+            self.assertEqual(len(by_role["research_manager"]), 6)
+            # v3 lineage: trader 3 / aggressive 3 / neutral 3 / conservative 3 / portfolio_manager 3
+            self.assertEqual(len(by_role["trader"]), 3)
+            self.assertEqual(len(by_role["aggressive"]), 3)
+            self.assertEqual(len(by_role["neutral"]), 3)
+            self.assertEqual(len(by_role["conservative"]), 3)
+            self.assertEqual(len(by_role["portfolio_manager"]), 3)
+            # 16 research + 15 trading = 31 frozen skills
+            total_general = sum(len(v) for v in by_role.values())
+            self.assertEqual(total_general, 31)
+
+    def test_extract_retrieved_skill_ids_merges_research_and_trading(self):
+        state = {
+            "research_skill_ids": {"bull": ["sr-b1"], "bear": ["sr-r1"]},
+            "trading_skill_ids": {"trader": ["st-t1"], "portfolio_manager": ["st-p1"]},
+        }
+        merged = extract_retrieved_skill_ids(state)
+        self.assertEqual(merged["bull"], ["sr-b1"])
+        self.assertEqual(merged["trader"], ["st-t1"])
+        self.assertEqual(merged["research_manager"], [])
+        self.assertEqual(merged["portfolio_manager"], ["st-p1"])
+
+    def test_extract_role_outputs_covers_8_roles(self):
+        state = {
+            "investment_debate_state": {
+                "bull_history": "Bull text",
+                "bear_history": "Bear text",
+                "judge_decision": "RM text",
+            },
+            "investment_plan": "RM plan",
+            "trader_investment_plan": "Trader plan",
+            "risk_debate_state": {
+                "aggressive_history": "Agg text",
+                "neutral_history": "Neu text",
+                "conservative_history": "Con text",
+                "judge_decision": "PM text",
+            },
+            "final_trade_decision": "Final PM text",
+        }
+        out = extract_role_outputs(state)
+        self.assertEqual(out["bull"], "Bull text")
+        self.assertEqual(out["trader"], "Trader plan")
+        self.assertEqual(out["aggressive"], "Agg text")
+        self.assertEqual(out["portfolio_manager"], "Final PM text")
 
 
 class AnalystCacheTests(unittest.TestCase):

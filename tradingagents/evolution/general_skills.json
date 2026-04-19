@@ -185,6 +185,188 @@
       "market_tags": [],
       "frozen": true,
       "tool_calls": ["atr_14_pct", "return_20d_pct"]
+    },
+
+    {
+      "id": "general-trader-T1",
+      "role": "trader",
+      "kind": "general",
+      "name": "Sit tight until signals align",
+      "principle": "The big money is made in the big moves. When trend and momentum agree, act decisively; when signals are mixed, the default is patience — forcing a trade through ambiguity is how account equity is destroyed.",
+      "when_to_apply": "always",
+      "source": "Jesse Livermore, Reminiscences of a Stock Operator (1923)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["sma_20_vs_50", "rsi_14"]
+    },
+    {
+      "id": "general-trader-T2",
+      "role": "trader",
+      "kind": "general",
+      "name": "Do not average losers",
+      "principle": "Adding to a losing position is doubling down on a wrong thesis. Losing positions compound; they do not mean-revert on schedule. Size the initial trade correctly and accept the stop if triggered.",
+      "when_to_apply": "always",
+      "source": "Paul Tudor Jones (Market Wizards, 1988)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["return_20d_pct", "atr_14_pct"]
+    },
+    {
+      "id": "general-trader-T3",
+      "role": "trader",
+      "kind": "general",
+      "name": "One more risk check before execution",
+      "principle": "Before sending the order, pause and run a final sanity check: does the trade size, stop distance, and market regime agree with the investment plan? If any one of the three is off, shrink size or abstain — never improvise at execution time.",
+      "when_to_apply": "always",
+      "source": "Bruce Kovner (Market Wizards, 1988)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["volatility_zscore", "dist_from_52w_high_pct"]
+    },
+
+    {
+      "id": "general-aggressive-A1",
+      "role": "aggressive",
+      "kind": "general",
+      "name": "Size matters more than being right",
+      "principle": "Returns come from concentrated bets when conviction is high. Being right on a small position generates token alpha; being right on a large, well-sized position compounds wealth. Aggressive advocacy means pushing for sizing up when evidence is asymmetric in favor.",
+      "when_to_apply": "always",
+      "source": "Stanley Druckenmiller, Duquesne letters",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["return_20d_pct", "sma_20_vs_50"]
+    },
+    {
+      "id": "general-aggressive-A2",
+      "role": "aggressive",
+      "kind": "general",
+      "name": "Asymmetric upside captures alpha",
+      "principle": "It's not whether you are right or wrong — it is how much you make when right versus how much you lose when wrong. Advocate for trades with convex payoff: limited downside, open-ended upside. Do not let caution forfeit asymmetric opportunities.",
+      "when_to_apply": "always",
+      "source": "George Soros (Soros on Soros, 1995)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["dist_from_52w_high_pct", "atr_14_pct"]
+    },
+    {
+      "id": "general-aggressive-A3",
+      "role": "aggressive",
+      "kind": "general",
+      "name": "Time in market beats timing the market",
+      "principle": "Sitting out waiting for the perfect entry forfeits the compounding of upside. In established trends, participation — even at imperfect entries — outperforms precision timing attempts. Argue against hand-wringing over entry price when the trend is intact.",
+      "when_to_apply": "always",
+      "source": "Bill Miller, Legg Mason letters",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["sma_20_vs_50", "return_20d_pct"]
+    },
+
+    {
+      "id": "general-neutral-N1",
+      "role": "neutral",
+      "kind": "general",
+      "name": "Antifragility over robustness",
+      "principle": "Design positions so that volatility helps rather than hurts. Size bets such that an adverse move is survivable and a favorable move is meaningful. Antifragile sizing beats 'robust' sizing that optimizes for a single outcome.",
+      "when_to_apply": "always",
+      "source": "Nassim Taleb, Antifragile (2012)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["atr_14_pct", "volatility_zscore"]
+    },
+    {
+      "id": "general-neutral-N2",
+      "role": "neutral",
+      "kind": "general",
+      "name": "Fat tails are real",
+      "principle": "Markets move more, in larger jumps, than Gaussian models predict. Extreme events are under-priced by intuition. Always stress test against a 3-5 sigma adverse move; if the position fails that test, it is mis-sized, not the model.",
+      "when_to_apply": "always",
+      "source": "Benoit Mandelbrot, The (Mis)behavior of Markets (2004)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["volatility_zscore", "atr_14_pct"]
+    },
+    {
+      "id": "general-neutral-N3",
+      "role": "neutral",
+      "kind": "general",
+      "name": "Seek uncorrelated streams",
+      "principle": "Diversification across uncorrelated return streams is the closest thing to a free lunch. When advocating balance, point to ways the current trade's risk can be offset by existing or hedging exposure, not just reduced via smaller size.",
+      "when_to_apply": "always",
+      "source": "Ray Dalio, Principles for the Changing World Order (2021)",
+      "market_tags": [],
+      "frozen": true
+    },
+
+    {
+      "id": "general-conservative-C1",
+      "role": "conservative",
+      "kind": "general",
+      "name": "Margin of safety first",
+      "principle": "The central concept of intelligent investing is the margin of safety — a buffer between intrinsic value and purchase price that absorbs analytical error. If the margin is thin or absent, prefer passing the trade to forcing it.",
+      "when_to_apply": "always",
+      "source": "Benjamin Graham, The Intelligent Investor (1949)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["dist_from_52w_high_pct", "price_zscore_20d"]
+    },
+    {
+      "id": "general-conservative-C2",
+      "role": "conservative",
+      "kind": "general",
+      "name": "Rule one: don't lose money",
+      "principle": "Losses compound asymmetrically — a 50% drawdown requires a 100% gain to recover. Preserving capital in bad regimes is more valuable than capturing marginal upside in good ones. Push back against trades where the worst case is severe.",
+      "when_to_apply": "always",
+      "source": "Warren Buffett (widely attributed)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["atr_14_pct", "dist_from_52w_high_pct"]
+    },
+    {
+      "id": "general-conservative-C3",
+      "role": "conservative",
+      "kind": "general",
+      "name": "Be cautious when others are euphoric",
+      "principle": "Elevated sentiment, spiking participation, and consensus bullishness are warning signs that price has outrun fundamentals. Conservative advocacy means raising the bar for entry when the crowd is loudest.",
+      "when_to_apply": "always",
+      "source": "Howard Marks, Oaktree memos",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["rsi_14", "volume_ratio_20d"]
+    },
+
+    {
+      "id": "general-portfolio-P1",
+      "role": "portfolio_manager",
+      "kind": "general",
+      "name": "Believability-weighted synthesis",
+      "principle": "Do not average analyst views equally. Weight each analyst's voice by the believability their past predictions have earned — repeated right-for-the-right-reasons beats a loud but unsupported stance. Call out mere conviction as such when it is not backed by track record.",
+      "when_to_apply": "always",
+      "source": "Ray Dalio, Principles (2017)",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-portfolio-P2",
+      "role": "portfolio_manager",
+      "kind": "general",
+      "name": "Distinguish base rates from stories",
+      "principle": "In any situation, first look at how assets like this one have performed historically in similar conditions (the base rate), then adjust for the specific narrative. Stories about 'this time is different' systematically lose to base rates; honor them unless the deviation is clearly justified.",
+      "when_to_apply": "always",
+      "source": "Daniel Kahneman, Thinking Fast and Slow (2011)",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-portfolio-P3",
+      "role": "portfolio_manager",
+      "kind": "general",
+      "name": "Roughly right beats precisely wrong",
+      "principle": "Do not reject a clear directional call because sizing or timing details are imperfect. When the broad picture points to Buy or Sell, commit at a reasonable size and refine rather than defer. Chronic Hold-to-avoid-commitment is a losing strategy in clear regimes.",
+      "when_to_apply": "always",
+      "source": "John Maynard Keynes, General Theory (1936)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["sma_20_vs_50", "rsi_14"]
     }
   ]
 }

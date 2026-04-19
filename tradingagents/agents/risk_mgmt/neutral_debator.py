@@ -1,6 +1,6 @@
 
 
-def create_neutral_debator(llm):
+def create_neutral_debator(llm, skillbank=None, config=None):
     def neutral_node(state) -> dict:
         risk_debate_state = state["risk_debate_state"]
         history = risk_debate_state.get("history", "")
@@ -16,6 +16,21 @@ def create_neutral_debator(llm):
 
         trader_decision = state["trader_investment_plan"]
 
+        # v3: trading-layer skill injection
+        skill_context = ""
+        skill_ids = []
+        if skillbank is not None:
+            snapshot = state.get("market_snapshot") or {}
+            market_tags = snapshot.get("market_tags", [])
+            tool_signals = snapshot.get("tool_signals") or {}
+            skill_context, skill_ids = skillbank.format_prompt_context(
+                "neutral",
+                trader_decision,
+                market_tags=market_tags,
+                k=(config or {}).get("research_skill_retrieval_k", 3),
+                tool_signals=tool_signals,
+            )
+
         prompt = f"""As the Neutral Risk Analyst, your role is to provide a balanced perspective, weighing both the potential benefits and risks of the trader's decision or plan. You prioritize a well-rounded approach, evaluating the upsides and downsides while factoring in broader market trends, potential economic shifts, and diversification strategies.Here is the trader's decision:
 
 {trader_decision}
@@ -27,6 +42,8 @@ Social Media Sentiment Report: {sentiment_report}
 Latest World Affairs Report: {news_report}
 Company Fundamentals Report: {fundamentals_report}
 Here is the current conversation history: {history} Here is the last response from the aggressive analyst: {current_aggressive_response} Here is the last response from the conservative analyst: {current_conservative_response}. If there are no responses from the other viewpoints yet, present your own argument based on the available data.
+
+{skill_context}
 
 Engage actively by analyzing both sides critically, addressing weaknesses in the aggressive and conservative arguments to advocate for a more balanced approach. Challenge each of their points to illustrate why a moderate risk strategy might offer the best of both worlds, providing growth potential while safeguarding against extreme volatility. Focus on debating rather than simply presenting data, aiming to show that a balanced view can lead to the most reliable outcomes. Output conversationally as if you are speaking without any special formatting."""
 
@@ -48,6 +65,13 @@ Engage actively by analyzing both sides critically, addressing weaknesses in the
             "count": risk_debate_state["count"] + 1,
         }
 
-        return {"risk_debate_state": new_risk_debate_state}
+        trading_skill_ids = dict(state.get("trading_skill_ids", {}) or {})
+        if skill_ids:
+            trading_skill_ids["neutral"] = skill_ids
+
+        return {
+            "risk_debate_state": new_risk_debate_state,
+            "trading_skill_ids": trading_skill_ids,
+        }
 
     return neutral_node

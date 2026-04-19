@@ -23,7 +23,9 @@ DEFAULT_CONFIG = {
     "max_risk_discuss_rounds": 1,
     "max_recur_limit": 100,
     # Research Team evolution settings
-    "research_evolution_enabled": False,
+    "research_evolution_enabled": False,         # master switch: create the SkillBank at all
+    "research_team_skills_enabled": True,        # v2 default: research team reads skillbank (v3 should set False)
+    "trading_team_skills_enabled": False,        # v3 default: trading team reads skillbank (enable for v3 runs)
     "research_skillbank_path": None,
     "research_skill_retrieval_k": 3,
     "research_skill_probation_min_hits": 5,

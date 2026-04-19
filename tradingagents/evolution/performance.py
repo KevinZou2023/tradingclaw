@@ -231,6 +231,90 @@ def compute_research_role_scores(
     }
 
 
+def compute_trading_role_scores(
+    strategy_return: float,
+    weighted_return: float,
+    final_signal: str,
+    aligned_weight: float = 1.0,
+    opposed_weight: float = 0.3,
+    hold_weight: float = 0.5,
+    hold_band: float = 0.002,
+) -> Dict[str, Dict[str, float | str]]:
+    """Compute attribution scores for the 5 trading-layer roles (v3).
+
+    The trading team's reward signal is the *actual* strategy_return (signed PnL
+    from the final_signal), not an abstract role-direction product. This gives
+    a much cleaner gradient than the research team's attribution and is the
+    core motivation for Plan C (moving evolution downstream).
+
+    Score design per role:
+      - trader / portfolio_manager: direct strategy_return (they *made* this call)
+      - aggressive: rewarded when final exposure is long-biased AND market up
+                    (captures upside advocacy success)
+      - conservative: rewarded when final exposure is defensive AND market down
+                      OR preserved capital in flat regimes
+      - neutral: rewarded when realized move is moderate (low |weighted_return|
+                 relative to hold_band); penalised when extreme moves catch the
+                 position off-guard
+    """
+    signal = extract_signal(final_signal)
+    final_exposure = SIGNAL_EXPOSURE[signal]
+    scores: Dict[str, Dict[str, float | str]] = {}
+
+    scores["trader"] = {
+        "role": "trader",
+        "direction": final_exposure,
+        "adoption_weight": 1.0,
+        "score": float(strategy_return),
+    }
+    scores["portfolio_manager"] = {
+        "role": "portfolio_manager",
+        "direction": final_exposure,
+        "adoption_weight": 1.0,
+        "score": float(strategy_return),
+    }
+
+    # Aggressive: advocates upside. Rewarded when exposure is long and market up,
+    # penalised when its case was adopted but market went down.
+    aggressive_weight = adoption_weight(
+        final_exposure, 1.0,
+        aligned_weight=aligned_weight, opposed_weight=opposed_weight, hold_weight=hold_weight,
+    )
+    scores["aggressive"] = {
+        "role": "aggressive",
+        "direction": 1.0,
+        "adoption_weight": aggressive_weight,
+        "score": aggressive_weight * float(weighted_return),
+    }
+
+    # Conservative: advocates defense. Rewarded when exposure is defensive and
+    # market drops, or exposure is flat while market stays flat.
+    conservative_weight = adoption_weight(
+        final_exposure, -1.0,
+        aligned_weight=aligned_weight, opposed_weight=opposed_weight, hold_weight=hold_weight,
+    )
+    scores["conservative"] = {
+        "role": "conservative",
+        "direction": -1.0,
+        "adoption_weight": conservative_weight,
+        "score": conservative_weight * (-float(weighted_return)),
+    }
+
+    # Neutral: advocates moderation / tail awareness. Rewarded when the
+    # realized move is close to hold_band (neutral was "right to hedge");
+    # penalised when a large move happened and the position did not capture it.
+    realized_magnitude = abs(float(weighted_return))
+    neutral_score = hold_band - realized_magnitude  # positive if move was small
+    scores["neutral"] = {
+        "role": "neutral",
+        "direction": 0.0,
+        "adoption_weight": 1.0,
+        "score": float(neutral_score),
+    }
+
+    return scores
+
+
 def classify_role_performance(
     scores: Sequence[float],
     high_threshold: float = 0.002,

@@ -13,9 +13,16 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 SKILL_KINDS = {"positive", "reflection", "conditional", "general"}
 ROLE_LABELS = {
+    # Research team (v2 evolution target)
     "bull": "Bull Researcher",
     "bear": "Bear Researcher",
     "research_manager": "Research Manager",
+    # Trading team (v3 evolution target)
+    "trader": "Trader",
+    "aggressive": "Aggressive Risk Analyst",
+    "neutral": "Neutral Risk Analyst",
+    "conservative": "Conservative Risk Analyst",
+    "portfolio_manager": "Portfolio Manager",
 }
 
 DEFAULT_GENERAL_SKILLS_PATH = Path(__file__).resolve().parent / "general_skills.json"

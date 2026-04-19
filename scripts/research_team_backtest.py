@@ -33,6 +33,7 @@ from tradingagents.evolution import (
     compute_asset_returns,
     compute_market_snapshot,
     compute_research_role_scores,
+    compute_trading_role_scores,
     extract_signal,
     summarize_portfolio_metrics,
     summarize_technical_baselines,
@@ -98,6 +99,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch-exemplar-count", type=int, default=None, help="Exemplars sampled per distillation call.")
     parser.add_argument("--analyst-cache-dir", default=None, help="Override path to analyst-output cache directory.")
     parser.add_argument("--no-analyst-cache", action="store_true", help="Disable analyst-output cache (force fresh LLM calls for all 4 analysts).")
+    parser.add_argument("--research-team-skills", choices=["enabled", "disabled"], default=None, help="Whether Bull/Bear/Research-Manager read the skillbank (v3 default: disabled).")
+    parser.add_argument("--trading-team-skills", choices=["enabled", "disabled"], default=None, help="Whether Trader/Risk/Portfolio-Manager read the skillbank (v3 default: enabled).")
+    parser.add_argument("--evolving-roles", default=None, help="Comma-separated subset of roles to distill (default: all 8). e.g. 'trader,aggressive,neutral,conservative,portfolio_manager'.")
     parser.add_argument(
         "--selected-analysts",
         default="market,social,news,fundamentals",
@@ -149,6 +153,12 @@ def build_config(args: argparse.Namespace, output_dir: Path, weights: Mapping[st
         config["analyst_cache_enabled"] = False
     if args.analyst_cache_dir is not None:
         config["analyst_cache_dir"] = args.analyst_cache_dir
+    if args.research_team_skills is not None:
+        config["research_team_skills_enabled"] = (args.research_team_skills == "enabled")
+    if args.trading_team_skills is not None:
+        config["trading_team_skills_enabled"] = (args.trading_team_skills == "enabled")
+    if args.evolving_roles is not None:
+        config["evolving_roles"] = tuple(r.strip() for r in args.evolving_roles.split(",") if r.strip())
 
     return config
 
@@ -263,7 +273,9 @@ def load_replay_state(replay_log_dir: str | Path, trade_date: str) -> Optional[D
     with path.open("r", encoding="utf-8") as f:
         state = json.load(f)
     state.setdefault("investment_debate_state", {})
+    state.setdefault("risk_debate_state", {})
     state.setdefault("research_skill_ids", {})
+    state.setdefault("trading_skill_ids", {})
     state.setdefault("market_snapshot", {})
     return state
 
@@ -295,7 +307,7 @@ def build_trade_record(
 
     manager_signal = extract_signal(final_state.get("investment_plan", ""))
     final_signal = extract_signal(final_state.get("final_trade_decision", ""))
-    role_scores = compute_research_role_scores(
+    research_scores = compute_research_role_scores(
         weighted_return,
         manager_signal,
         aligned_weight=float(config.get("research_adoption_aligned_weight", 1.0)),
@@ -312,7 +324,20 @@ def build_trade_record(
     }[final_signal]
     strategy_return = final_exposure * float(price_returns["holding_period_return"])
 
+    trading_scores = compute_trading_role_scores(
+        strategy_return=strategy_return,
+        weighted_return=weighted_return,
+        final_signal=final_signal,
+        aligned_weight=float(config.get("research_adoption_aligned_weight", 1.0)),
+        opposed_weight=float(config.get("research_adoption_opposed_weight", 0.3)),
+        hold_weight=float(config.get("research_adoption_hold_weight", 0.5)),
+        hold_band=float(config.get("research_hold_band", 0.002)),
+    )
+
     trade_id = sanitize_id(f"{ticker}_{trade_date}")
+    merged_skill_ids = dict(final_state.get("research_skill_ids", {}) or {})
+    merged_skill_ids.update(dict(final_state.get("trading_skill_ids", {}) or {}))
+
     return {
         "trade_id": trade_id,
         "ticker": ticker,
@@ -328,14 +353,23 @@ def build_trade_record(
         "strategy_return": strategy_return,
         "manager_signal": manager_signal,
         "final_signal": final_signal,
-        "bull_score": role_scores["bull"]["score"],
-        "bear_score": role_scores["bear"]["score"],
-        "research_manager_score": role_scores["research_manager"]["score"],
-        "bull_adoption_weight": role_scores["bull"]["adoption_weight"],
-        "bear_adoption_weight": role_scores["bear"]["adoption_weight"],
+        # Research team (v2 targets)
+        "bull_score": research_scores["bull"]["score"],
+        "bear_score": research_scores["bear"]["score"],
+        "research_manager_score": research_scores["research_manager"]["score"],
+        "bull_adoption_weight": research_scores["bull"]["adoption_weight"],
+        "bear_adoption_weight": research_scores["bear"]["adoption_weight"],
+        # Trading team (v3 targets)
+        "trader_score": trading_scores["trader"]["score"],
+        "aggressive_score": trading_scores["aggressive"]["score"],
+        "neutral_score": trading_scores["neutral"]["score"],
+        "conservative_score": trading_scores["conservative"]["score"],
+        "portfolio_manager_score": trading_scores["portfolio_manager"]["score"],
+        "aggressive_adoption_weight": trading_scores["aggressive"]["adoption_weight"],
+        "conservative_adoption_weight": trading_scores["conservative"]["adoption_weight"],
         "market_tags": list(market_snapshot.get("market_tags", [])),
         "market_snapshot": dict(market_snapshot),
-        "retrieved_skill_ids": dict(final_state.get("research_skill_ids", {}) or {}),
+        "retrieved_skill_ids": merged_skill_ids,
     }
 
 
@@ -505,7 +539,10 @@ def main() -> None:
             trade_record["classifications"] = classifications
             trades.append(trade_record)
 
-            for role in ("bull", "bear", "research_manager"):
+            for role in (
+                "bull", "bear", "research_manager",
+                "trader", "aggressive", "neutral", "conservative", "portfolio_manager",
+            ):
                 role_rows.append(
                     {
                         "trade_id": trade_record["trade_id"],
@@ -583,6 +620,9 @@ def main() -> None:
         and analyst_cache is not None,
         "analyst_cache_dir": str(analyst_cache.cache_dir) if analyst_cache else None,
         "analyst_cache_stats": analyst_cache.stats if analyst_cache else None,
+        "research_team_skills_enabled": config.get("research_team_skills_enabled", True),
+        "trading_team_skills_enabled": config.get("trading_team_skills_enabled", False),
+        "evolving_roles": list(config.get("evolving_roles") or ()),
     }
     with (output_dir / "run_config.json").open("w", encoding="utf-8") as f:
         json.dump(run_config, f, indent=2, ensure_ascii=False)

@@ -1,3 +1,4 @@
+from langchain_core.messages import AIMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from tradingagents.agents.utils.agent_utils import build_instrument_context, get_language_instruction, get_news
 from tradingagents.dataflows.config import get_config
@@ -6,7 +7,7 @@ from tradingagents.dataflows.config import get_config
 def create_social_media_analyst(llm):
     def social_media_analyst_node(state):
         if state.get("_use_cached_reports") and state.get("sentiment_report"):
-            return {}
+            return {"messages": [AIMessage(content="(sentiment report from cache)")]}
         current_date = state["trade_date"]
         instrument_context = build_instrument_context(state["company_of_interest"])
 
