@@ -13,7 +13,7 @@ from tradingagents.llm_clients import create_llm_client
 from tradingagents.agents import *
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.agents.utils.memory import FinancialSituationMemory
-from tradingagents.evolution.skillbank import ResearchSkillBank
+from tradingagents.evolution.skillbank import DEFAULT_GENERAL_SKILLS_PATH, ResearchSkillBank
 from tradingagents.agents.utils.agent_states import (
     AgentState,
     InvestDebateState,
@@ -144,9 +144,19 @@ class TradingAgentsGraph:
         if not skillbank_path:
             skillbank_path = Path(self.config["results_dir"]) / "research_skillbank.json"
 
+        general_skills_path = None
+        if self.config.get("research_general_skills_enabled", True):
+            general_skills_path = (
+                self.config.get("research_general_skills_path")
+                or DEFAULT_GENERAL_SKILLS_PATH
+            )
         return ResearchSkillBank(
             skillbank_path,
             retrieval_k=self.config.get("research_skill_retrieval_k", 3),
+            probation_min_hits=self.config.get("research_skill_probation_min_hits", 5),
+            min_success_rate=self.config.get("research_skill_min_success_rate", 0.35),
+            regime_decay_factor=self.config.get("research_skill_regime_decay_factor", 0.97),
+            general_skills_path=general_skills_path,
         )
 
     def _get_provider_kwargs(self) -> Dict[str, Any]:

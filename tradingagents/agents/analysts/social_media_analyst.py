@@ -5,6 +5,8 @@ from tradingagents.dataflows.config import get_config
 
 def create_social_media_analyst(llm):
     def social_media_analyst_node(state):
+        if state.get("_use_cached_reports") and state.get("sentiment_report"):
+            return {}
         current_date = state["trade_date"]
         instrument_context = build_instrument_context(state["company_of_interest"])
 

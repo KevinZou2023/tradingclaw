@@ -39,8 +39,16 @@ from tradingagents.evolution import (
     weighted_asset_return,
 )
 from tradingagents.evolution.distillation import (
+    BatchSkillDistiller,
     SkillDistiller,
     create_distillation_llms,
+)
+from tradingagents.evolution.skillbank import DEFAULT_GENERAL_SKILLS_PATH
+from tradingagents.evolution.analyst_tools import compute_tool_signals
+from tradingagents.evolution.analyst_cache import (
+    AnalystCache,
+    build_state_overrides,
+    extract_reports_for_cache,
 )
 
 
@@ -79,6 +87,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--llm-timeout", type=float, default=None)
     parser.add_argument("--llm-max-retries", type=int, default=None)
     parser.add_argument("--max-debate-rounds", type=int, default=None)
+    parser.add_argument("--skill-retrieval-k", type=int, default=None)
+    parser.add_argument("--skill-probation-min-hits", type=int, default=None)
+    parser.add_argument("--skill-min-success-rate", type=float, default=None)
+    parser.add_argument("--skill-regime-decay-factor", type=float, default=None)
+    parser.add_argument("--general-skills-path", default=None, help="Override path to general_skills.json; empty string disables the general layer.")
+    parser.add_argument("--no-general-skills", action="store_true", help="Disable the frozen general-skills layer.")
+    parser.add_argument("--batch-flush-every", type=int, default=None, help="Distill every N trades (0 = only at end).")
+    parser.add_argument("--batch-min-samples", type=int, default=None, help="Minimum trades per (role, regime) to trigger distillation.")
+    parser.add_argument("--batch-exemplar-count", type=int, default=None, help="Exemplars sampled per distillation call.")
+    parser.add_argument("--analyst-cache-dir", default=None, help="Override path to analyst-output cache directory.")
+    parser.add_argument("--no-analyst-cache", action="store_true", help="Disable analyst-output cache (force fresh LLM calls for all 4 analysts).")
     parser.add_argument(
         "--selected-analysts",
         default="market,social,news,fundamentals",
@@ -108,6 +127,28 @@ def build_config(args: argparse.Namespace, output_dir: Path, weights: Mapping[st
         config["llm_max_retries"] = args.llm_max_retries
     if args.max_debate_rounds is not None:
         config["max_debate_rounds"] = args.max_debate_rounds
+    if args.skill_retrieval_k is not None:
+        config["research_skill_retrieval_k"] = args.skill_retrieval_k
+    if args.skill_probation_min_hits is not None:
+        config["research_skill_probation_min_hits"] = args.skill_probation_min_hits
+    if args.skill_min_success_rate is not None:
+        config["research_skill_min_success_rate"] = args.skill_min_success_rate
+    if args.skill_regime_decay_factor is not None:
+        config["research_skill_regime_decay_factor"] = args.skill_regime_decay_factor
+    if args.no_general_skills:
+        config["research_general_skills_enabled"] = False
+    if args.general_skills_path is not None:
+        config["research_general_skills_path"] = args.general_skills_path or None
+    if args.batch_flush_every is not None:
+        config["research_batch_flush_every"] = args.batch_flush_every
+    if args.batch_min_samples is not None:
+        config["research_batch_min_samples"] = args.batch_min_samples
+    if args.batch_exemplar_count is not None:
+        config["research_batch_exemplar_count"] = args.batch_exemplar_count
+    if args.no_analyst_cache:
+        config["analyst_cache_enabled"] = False
+    if args.analyst_cache_dir is not None:
+        config["analyst_cache_dir"] = args.analyst_cache_dir
 
     return config
 
@@ -333,10 +374,20 @@ def main() -> None:
 
     skillbank_path = config["research_skillbank_path"]
     graph = None
+    general_skills_path = None
+    if config.get("research_general_skills_enabled", True):
+        general_skills_path = (
+            config.get("research_general_skills_path") or DEFAULT_GENERAL_SKILLS_PATH
+        )
+
     if args.replay_log_dir:
         skillbank = ResearchSkillBank(
             skillbank_path,
             retrieval_k=config.get("research_skill_retrieval_k", 3),
+            probation_min_hits=config.get("research_skill_probation_min_hits", 5),
+            min_success_rate=config.get("research_skill_min_success_rate", 0.35),
+            regime_decay_factor=config.get("research_skill_regime_decay_factor", 0.97),
+            general_skills_path=general_skills_path,
         )
     else:
         from tradingagents.graph.trading_graph import TradingAgentsGraph
@@ -355,9 +406,14 @@ def main() -> None:
         skillbank = graph.research_skillbank or ResearchSkillBank(
             skillbank_path,
             retrieval_k=config.get("research_skill_retrieval_k", 3),
+            probation_min_hits=config.get("research_skill_probation_min_hits", 5),
+            min_success_rate=config.get("research_skill_min_success_rate", 0.35),
+            regime_decay_factor=config.get("research_skill_regime_decay_factor", 0.97),
+            general_skills_path=general_skills_path,
         )
 
     distiller = None
+    batch_distiller = None
     temperature_supported = None
     if not args.dry_run:
         llm, fallback_llm, temperature_supported = create_distillation_llms(config)
@@ -366,8 +422,25 @@ def main() -> None:
             fallback_llm=fallback_llm,
             rejected_dir=output_dir / "rejected_skills",
         )
+        batch_distiller = BatchSkillDistiller(
+            llm,
+            fallback_llm=fallback_llm,
+            rejected_dir=output_dir / "rejected_skills",
+        )
 
-    evolution = ResearchTeamEvolution(skillbank, distiller, config)
+    evolution = ResearchTeamEvolution(
+        skillbank, distiller, config, batch_distiller=batch_distiller
+    )
+
+    analyst_cache: Optional[AnalystCache] = None
+    if config.get("analyst_cache_enabled", True) and not args.replay_log_dir:
+        analyst_cache_dir = config.get("analyst_cache_dir")
+        if analyst_cache_dir:
+            analyst_cache = AnalystCache(
+                cache_dir=analyst_cache_dir,
+                model_slug=config.get("quick_think_llm") or "default",
+                language=config.get("output_language", "English"),
+            )
     trades: List[Dict[str, Any]] = []
     role_rows: List[Dict[str, Any]] = []
     skipped: List[Dict[str, str]] = []
@@ -375,6 +448,7 @@ def main() -> None:
     for trade_date in trade_dates:
         try:
             market_snapshot = compute_market_snapshot(args.ticker, price_rows, trade_date)
+            market_snapshot["tool_signals"] = compute_tool_signals(price_rows, trade_date)
             price_returns = compute_asset_returns(
                 price_rows,
                 trade_date,
@@ -393,11 +467,22 @@ def main() -> None:
                 final_state = normalize_replay_state(replay_state)
                 final_state["market_snapshot"] = market_snapshot
             else:
+                cached_reports = None
+                if analyst_cache is not None:
+                    cached_reports = analyst_cache.get(args.ticker, trade_date)
+                base_overrides = {"market_snapshot": market_snapshot}
+                state_overrides = build_state_overrides(cached_reports, base_overrides)
                 final_state, _ = graph.propagate(
                     args.ticker,
                     trade_date,
-                    state_overrides={"market_snapshot": market_snapshot},
+                    state_overrides=state_overrides,
                 )
+                if analyst_cache is not None and not cached_reports:
+                    analyst_cache.set(
+                        args.ticker,
+                        trade_date,
+                        extract_reports_for_cache(final_state),
+                    )
 
             trade_record = build_trade_record(
                 args.ticker,
@@ -433,6 +518,13 @@ def main() -> None:
                 )
         except Exception as exc:
             skipped.append({"date": trade_date, "reason": str(exc)})
+
+    # Final validation-epoch flush: batch-distill any remaining buffered trades.
+    distillation_events: List[Dict[str, Any]] = []
+    if not args.dry_run:
+        distillation_events = evolution.flush_validation_epoch(force=True)
+        with (output_dir / "distillation_events.json").open("w", encoding="utf-8") as f:
+            json.dump(distillation_events, f, indent=2, ensure_ascii=False)
 
     write_csv(output_dir / "trades.csv", trades)
     write_csv(output_dir / "role_performance.csv", role_rows)
@@ -473,6 +565,24 @@ def main() -> None:
             None if args.dry_run else bool(getattr(distiller, "fallback_used", False))
         ),
         "skillbank_path": None if args.dry_run else str(skillbank.path),
+        "llm_provider": config.get("llm_provider"),
+        "quick_think_llm": config.get("quick_think_llm"),
+        "deep_think_llm": config.get("deep_think_llm"),
+        "max_debate_rounds": config.get("max_debate_rounds"),
+        "research_skill_retrieval_k": config.get("research_skill_retrieval_k"),
+        "research_skill_probation_min_hits": config.get("research_skill_probation_min_hits"),
+        "research_skill_min_success_rate": config.get("research_skill_min_success_rate"),
+        "research_skill_regime_decay_factor": config.get("research_skill_regime_decay_factor"),
+        "research_general_skills_enabled": config.get("research_general_skills_enabled"),
+        "research_general_skills_path": str(general_skills_path) if general_skills_path else None,
+        "research_batch_flush_every": config.get("research_batch_flush_every"),
+        "research_batch_min_samples": config.get("research_batch_min_samples"),
+        "research_batch_exemplar_count": config.get("research_batch_exemplar_count"),
+        "distillation_events_count": len(distillation_events) if not args.dry_run else None,
+        "analyst_cache_enabled": config.get("analyst_cache_enabled", True)
+        and analyst_cache is not None,
+        "analyst_cache_dir": str(analyst_cache.cache_dir) if analyst_cache else None,
+        "analyst_cache_stats": analyst_cache.stats if analyst_cache else None,
     }
     with (output_dir / "run_config.json").open("w", encoding="utf-8") as f:
         json.dump(run_config, f, indent=2, ensure_ascii=False)
