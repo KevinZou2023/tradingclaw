@@ -26,6 +26,11 @@ DEFAULT_CONFIG = {
     "research_evolution_enabled": False,
     "research_skillbank_path": None,
     "research_skill_retrieval_k": 3,
+    "research_skill_probation_min_hits": 5,
+    "research_skill_min_success_rate": 0.35,
+    "research_skill_regime_decay_factor": 0.97,
+    "research_general_skills_enabled": True,
+    "research_general_skills_path": None,
     "research_distillation_temperature": 0.2,
     "research_horizon_weights": {"1d": 0.1, "5d": 0.4, "20d": 0.5},
     "research_adoption_aligned_weight": 1.0,
@@ -35,6 +40,13 @@ DEFAULT_CONFIG = {
     "research_high_score_threshold": 0.002,
     "research_low_score_threshold": -0.002,
     "research_volatility_threshold": 0.01,
+    # Batch (validation-epoch) distillation
+    "research_batch_flush_every": 0,           # 0 = flush only at end; >0 = periodic
+    "research_batch_min_samples": 3,           # min trades per (role, regime) to distill
+    "research_batch_exemplar_count": 3,        # exemplars per distillation call
+    # Analyst output cache — short-circuits the 4 analysts when (ticker, date, model) is cached
+    "analyst_cache_enabled": True,
+    "analyst_cache_dir": os.path.join(_TRADINGAGENTS_HOME, "analyst_cache"),
     # Data vendor configuration
     # Category-level configuration (default for all tools in category)
     "data_vendors": {

@@ -22,12 +22,15 @@ def create_bull_researcher(llm, memory, skillbank=None, config=None):
         skill_context = ""
         skill_ids = []
         if skillbank is not None:
-            market_tags = (state.get("market_snapshot") or {}).get("market_tags", [])
+            snapshot = state.get("market_snapshot") or {}
+            market_tags = snapshot.get("market_tags", [])
+            tool_signals = snapshot.get("tool_signals") or {}
             skill_context, skill_ids = skillbank.format_prompt_context(
                 "bull",
                 curr_situation,
                 market_tags=market_tags,
                 k=(config or {}).get("research_skill_retrieval_k", 3),
+                tool_signals=tool_signals,
             )
 
         prompt = f"""You are a Bull Analyst advocating for investing in the stock. Your task is to build a strong, evidence-based case emphasizing growth potential, competitive advantages, and positive market indicators. Leverage the provided research and data to address concerns and counter bearish arguments effectively.

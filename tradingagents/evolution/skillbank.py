@@ -11,12 +11,19 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 
-SKILL_KINDS = {"positive", "reflection", "conditional"}
+SKILL_KINDS = {"positive", "reflection", "conditional", "general"}
 ROLE_LABELS = {
     "bull": "Bull Researcher",
     "bear": "Bear Researcher",
     "research_manager": "Research Manager",
 }
+
+DEFAULT_GENERAL_SKILLS_PATH = Path(__file__).resolve().parent / "general_skills.json"
+
+try:
+    from .analyst_tools import format_tool_snippet
+except Exception:  # pragma: no cover - analyst_tools is optional at import time
+    format_tool_snippet = None  # type: ignore[assignment]
 
 KEYWORD_EXPANSIONS = {
     "rsi": "relative strength index overbought oversold momentum",
@@ -89,16 +96,54 @@ class ResearchSkillBank:
         retrieval_k: int = 3,
         embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2",
         prefer_embedding: bool = True,
+        probation_min_hits: int = 5,
+        min_success_rate: float = 0.35,
+        regime_decay_factor: float = 0.97,
+        general_skills_path: Optional[str | Path] = None,
     ):
         self.path = Path(path)
         self.retrieval_k = int(retrieval_k)
         self.embedding_model = embedding_model
+        self.probation_min_hits = max(0, int(probation_min_hits))
+        self.min_success_rate = float(min_success_rate)
+        self.regime_decay_factor = float(regime_decay_factor)
+        self.general_skills_path = (
+            Path(general_skills_path) if general_skills_path else None
+        )
+        self.trade_index = 0
         self.skills: List[Dict[str, Any]] = []
         self._embedding_retriever = None
         self.retrieval_backend_used = "bm25"
         self.load()
+        if self.general_skills_path is not None:
+            self._seed_general_skills()
         if prefer_embedding:
             self._init_embedding_backend()
+
+    def _seed_general_skills(self) -> None:
+        """Merge frozen general skills from shipped JSON, dedup by id."""
+        if self.general_skills_path is None or not self.general_skills_path.exists():
+            return
+        with self.general_skills_path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        existing_ids = {str(s.get("id")) for s in self.skills if s.get("id")}
+        now = _utc_now()
+        for skill in data.get("skills", []):
+            sid = str(skill.get("id", ""))
+            if not sid or sid in existing_ids:
+                continue
+            normalized = dict(skill)
+            normalized.setdefault("created_at", now)
+            normalized["updated_at"] = normalized.get("updated_at") or now
+            normalized.setdefault("hit_count", 0)
+            normalized.setdefault("success_count", 0)
+            normalized.setdefault("use_count", 0)
+            normalized.setdefault("performance_by_tag", {})
+            normalized.setdefault("market_tags", [])
+            normalized.setdefault("frozen", True)
+            normalized.setdefault("kind", "general")
+            self.skills.append(normalized)
+            existing_ids.add(sid)
 
     def _init_embedding_backend(self) -> None:
         try:
@@ -111,16 +156,19 @@ class ResearchSkillBank:
     def load(self) -> None:
         if not self.path.exists():
             self.skills = []
+            self.trade_index = 0
             return
         with self.path.open("r", encoding="utf-8") as f:
             data = json.load(f)
         self.skills = list(data.get("skills", []))
+        self.trade_index = int(data.get("trade_index", 0))
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         data = {
-            "schema_version": 1,
+            "schema_version": 2,
             "retrieval_backend_used": self.retrieval_backend_used,
+            "trade_index": int(self.trade_index),
             "skills": self.skills,
         }
         with self.path.open("w", encoding="utf-8") as f:
@@ -129,6 +177,48 @@ class ResearchSkillBank:
     def _role_skills(self, role: str) -> List[Dict[str, Any]]:
         return [skill for skill in self.skills if skill.get("role") == role]
 
+    @staticmethod
+    def _tag_key(tags: Optional[Iterable[str]]) -> str:
+        """Deterministic key for a set of market tags (e.g. 'low_vol+uptrend')."""
+        if not tags:
+            return "_untagged_"
+        cleaned = sorted({str(tag).strip() for tag in tags if str(tag).strip()})
+        return "+".join(cleaned) if cleaned else "_untagged_"
+
+    def _effective_bucket(
+        self, bucket: Mapping[str, Any]
+    ) -> Tuple[float, float]:
+        """Apply age-based decay to a per-regime bucket's hit/success counts."""
+        last_seen = int(bucket.get("last_trade_index", self.trade_index))
+        age = max(0, int(self.trade_index) - last_seen)
+        if age == 0:
+            return float(bucket.get("hit", 0)), float(bucket.get("success", 0))
+        factor = self.regime_decay_factor ** age
+        return (
+            float(bucket.get("hit", 0)) * factor,
+            float(bucket.get("success", 0)) * factor,
+        )
+
+    def _is_eligible(
+        self, skill: Mapping[str, Any], current_tags: Optional[Iterable[str]] = None
+    ) -> bool:
+        """Per-regime eligibility: probation for unseen/stale, else success-rate gate.
+
+        Frozen general skills bypass the gate entirely.
+        """
+        if skill.get("frozen", False):
+            return True
+        tag_key = self._tag_key(current_tags)
+        buckets = skill.get("performance_by_tag") or {}
+        bucket = buckets.get(tag_key)
+        if bucket is None:
+            return True  # unseen regime → probation (allow)
+        hit, success = self._effective_bucket(bucket)
+        if hit < self.probation_min_hits:
+            return True  # fresh or decayed back into probation
+        success_rate = success / hit if hit > 0 else 0.0
+        return success_rate >= self.min_success_rate
+
     def retrieve(
         self,
         role: str,
@@ -136,11 +226,18 @@ class ResearchSkillBank:
         market_tags: Optional[Iterable[str]] = None,
         k: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """Retrieve top skills for a role, reranked by market tag overlap."""
+        """Retrieve all general skills for this role, plus top-k specific skills."""
         k = int(k or self.retrieval_k)
-        candidates = self._role_skills(role)
-        if not candidates or k <= 0:
-            return []
+        role_skills = self._role_skills(role)
+        general = [s for s in role_skills if s.get("kind") == "general"]
+        specific_candidates = [
+            s
+            for s in role_skills
+            if s.get("kind") != "general" and self._is_eligible(s, market_tags)
+        ]
+        if not specific_candidates or k <= 0:
+            return general
+        candidates = specific_candidates
 
         pool_size = max(k * 3, k)
         if self._embedding_retriever is not None:
@@ -158,10 +255,11 @@ class ResearchSkillBank:
             tag_bonus = 0.15 * tag_overlap
             reranked.append((skill, score + tag_bonus))
 
-        return [
+        top_specific = [
             skill
             for skill, _ in sorted(reranked, key=lambda item: item[1], reverse=True)[:k]
         ]
+        return general + top_specific
 
     def _embedding_scores(
         self,
@@ -217,32 +315,47 @@ class ResearchSkillBank:
         query: str,
         market_tags: Optional[Iterable[str]] = None,
         k: Optional[int] = None,
+        tool_signals: Optional[Mapping[str, Mapping[str, Any]]] = None,
     ) -> Tuple[str, List[str]]:
-        """Return grouped prompt text and injected skill ids."""
+        """Return grouped prompt text and injected skill ids.
+
+        If `tool_signals` is provided and a skill lists `tool_calls`, the
+        corresponding current-fact values are rendered under that skill so the
+        agent argues from concrete numbers, not textual suggestion alone.
+        """
         skills = self.retrieve(role, query, market_tags=market_tags, k=k)
         if not skills:
             return "", []
 
-        grouped = {"positive": [], "reflection": [], "conditional": []}
+        grouped = {"general": [], "positive": [], "reflection": [], "conditional": []}
         for skill in skills:
             grouped.setdefault(skill.get("kind", "positive"), []).append(skill)
 
         headings = {
+            "general": "Foundational principles (always apply)",
             "positive": "Positive skills to reuse",
             "reflection": "Reflection skills to avoid",
             "conditional": "Conditional skills to apply only when matching conditions hold",
         }
         lines = ["Skills from Research SkillBank:"]
-        for kind in ("positive", "reflection", "conditional"):
+        for kind in ("general", "positive", "reflection", "conditional"):
             if not grouped[kind]:
                 continue
             lines.append(f"{headings[kind]}:")
             for skill in grouped[kind]:
+                suffix = ""
+                if kind == "general" and skill.get("source"):
+                    suffix = f" (source: {skill.get('source')})"
                 lines.append(
                     f"- [{skill['id']}] {skill.get('name', '')}: "
                     f"{skill.get('principle', '')} "
-                    f"Apply when: {skill.get('when_to_apply', '')}"
+                    f"Apply when: {skill.get('when_to_apply', '')}{suffix}"
                 )
+                tool_calls = skill.get("tool_calls") or []
+                if tool_calls and tool_signals and format_tool_snippet is not None:
+                    snippet = format_tool_snippet(tool_signals, tool_calls)
+                    if snippet:
+                        lines.append(snippet)
 
         return "\n".join(lines), [str(skill["id"]) for skill in skills]
 
@@ -255,9 +368,8 @@ class ResearchSkillBank:
             return normalized
 
         duplicate["updated_at"] = _utc_now()
-        duplicate["market_tags"] = sorted(
-            set(duplicate.get("market_tags", [])) | set(normalized.get("market_tags", []))
-        )
+        # Keep original market_tags as provenance; per-regime stats are tracked
+        # in performance_by_tag, so unioning tags would blur the applicability signal.
         if abs(float(normalized.get("score", 0.0))) >= abs(float(duplicate.get("score", 0.0))):
             for key in ("name", "principle", "when_to_apply", "evidence", "score"):
                 duplicate[key] = normalized.get(key)
@@ -279,6 +391,7 @@ class ResearchSkillBank:
         normalized.setdefault("hit_count", 0)
         normalized.setdefault("success_count", 0)
         normalized.setdefault("use_count", 0)
+        normalized.setdefault("performance_by_tag", {})
         normalized["market_tags"] = list(normalized.get("market_tags", []))
         normalized["role"] = role
         normalized["kind"] = kind
@@ -287,6 +400,8 @@ class ResearchSkillBank:
     def _find_duplicate(self, new_skill: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         new_text = _skill_text(new_skill)
         for existing in self.skills:
+            if existing.get("frozen", False):
+                continue
             if existing.get("role") != new_skill.get("role"):
                 continue
             if existing.get("kind") != new_skill.get("kind"):
@@ -300,8 +415,11 @@ class ResearchSkillBank:
         self,
         retrieved_skill_ids_by_role: Mapping[str, Iterable[str]],
         role_scores: Mapping[str, float],
+        market_tags: Optional[Iterable[str]] = None,
     ) -> None:
-        """Increment hit/success counters for skills injected into a trade."""
+        """Record per-regime hit/success for skills injected into one trade."""
+        self.trade_index += 1
+        tag_key = self._tag_key(market_tags)
         id_to_skill = {str(skill.get("id")): skill for skill in self.skills}
         for role, skill_ids in retrieved_skill_ids_by_role.items():
             score = float(role_scores.get(role, 0.0))
@@ -313,6 +431,15 @@ class ResearchSkillBank:
                 skill = id_to_skill.get(str(skill_id))
                 if skill is None:
                     continue
+                perf = skill.setdefault("performance_by_tag", {})
+                bucket = perf.setdefault(
+                    tag_key,
+                    {"hit": 0.0, "success": 0.0, "last_trade_index": self.trade_index},
+                )
+                bucket["hit"] = float(bucket.get("hit", 0)) + 1.0
+                if score > 0:
+                    bucket["success"] = float(bucket.get("success", 0)) + 1.0
+                bucket["last_trade_index"] = self.trade_index
                 skill["hit_count"] = int(skill.get("hit_count", 0)) + 1
                 skill["use_count"] = int(skill.get("use_count", 0)) + 1
                 if score > 0:

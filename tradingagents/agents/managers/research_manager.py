@@ -23,12 +23,15 @@ def create_research_manager(llm, memory, skillbank=None, config=None):
         skill_context = ""
         skill_ids = []
         if skillbank is not None:
-            market_tags = (state.get("market_snapshot") or {}).get("market_tags", [])
+            snapshot = state.get("market_snapshot") or {}
+            market_tags = snapshot.get("market_tags", [])
+            tool_signals = snapshot.get("tool_signals") or {}
             skill_context, skill_ids = skillbank.format_prompt_context(
                 "research_manager",
                 curr_situation + "\n\n" + history,
                 market_tags=market_tags,
                 k=(config or {}).get("research_skill_retrieval_k", 3),
+                tool_signals=tool_signals,
             )
 
         prompt = f"""As the portfolio manager and debate facilitator, your role is to critically evaluate this round of debate and make a definitive decision: align with the bear analyst, the bull analyst, or choose Hold only if it is strongly justified based on the arguments presented.

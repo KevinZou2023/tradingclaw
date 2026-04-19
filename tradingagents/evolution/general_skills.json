@@ -1,0 +1,190 @@
+{
+  "schema_version": 1,
+  "description": "Foundational investment/trading principles sourced from public investing classics. These are frozen general skills that are always injected per role, regardless of market regime or per-trade performance. They provide a stable prior so that specific-skill evolution does not destabilize decision quality.",
+  "skills": [
+    {
+      "id": "general-bull-B1",
+      "role": "bull",
+      "kind": "general",
+      "name": "Margin of safety",
+      "principle": "Only advocate a long position when intrinsic value meaningfully exceeds current market price; the gap is the buffer against analytical error.",
+      "when_to_apply": "always",
+      "source": "Benjamin Graham, The Intelligent Investor (1949)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["dist_from_52w_high_pct", "price_zscore_20d"]
+    },
+    {
+      "id": "general-bull-B2",
+      "role": "bull",
+      "kind": "general",
+      "name": "Durable moats compound",
+      "principle": "Prefer businesses with durable competitive advantages (network effects, switching costs, scale economies, brand, intangibles); these protect long-run returns on capital.",
+      "when_to_apply": "always",
+      "source": "Warren Buffett, 1989 Berkshire letter; Pat Dorsey, The Little Book That Builds Wealth (2008)",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-bull-B3",
+      "role": "bull",
+      "kind": "general",
+      "name": "Earnings drive long-run price",
+      "principle": "Over multi-year horizons, stock prices track earnings growth. Anchor the bull case to the earnings trajectory, not short-term price action or sentiment.",
+      "when_to_apply": "always",
+      "source": "Peter Lynch, One Up On Wall Street (1989)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["return_20d_pct", "sma_20_vs_50"]
+    },
+    {
+      "id": "general-bull-B4",
+      "role": "bull",
+      "kind": "general",
+      "name": "Scale economies shared",
+      "principle": "Favor firms that pass scale gains back to customers via lower prices or reinvestment; this extends the compounding runway beyond what competitors can copy.",
+      "when_to_apply": "always",
+      "source": "Nick Sleep, Nomad Investment Partnership letters (2001-2014)",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-bull-B5",
+      "role": "bull",
+      "kind": "general",
+      "name": "Quality over cheap",
+      "principle": "A great business at a fair price beats a fair business at a great price. Do not let low headline price seduce you into low-quality assets.",
+      "when_to_apply": "always",
+      "source": "Charlie Munger, Poor Charlie's Almanack",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-bear-R1",
+      "role": "bear",
+      "kind": "general",
+      "name": "Short accounting anomalies",
+      "principle": "The highest-edge shorts are driven by accounting irregularities: persistent divergence between earnings and cash flow, ballooning receivables, recurring 'non-recurring' items, aggressive capitalization.",
+      "when_to_apply": "always",
+      "source": "Jim Chanos (Kynikos); Howard Schilit, Financial Shenanigans",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-bear-R2",
+      "role": "bear",
+      "kind": "general",
+      "name": "Second-level thinking",
+      "principle": "The bear question is not 'is the company good' but 'is the market already pricing in how good it is'. Consensus-priced quality carries no alpha; only mispricings do.",
+      "when_to_apply": "always",
+      "source": "Howard Marks, The Most Important Thing (2011)",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-bear-R3",
+      "role": "bear",
+      "kind": "general",
+      "name": "Reflexivity of narratives",
+      "principle": "Buy-driven narratives raise prices which strengthen narratives; this self-reinforcing loop eventually reverses. Narrative intensity is itself a warning sign, not validation.",
+      "when_to_apply": "always",
+      "source": "George Soros, The Alchemy of Finance (1987)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["return_20d_pct", "volume_ratio_20d"]
+    },
+    {
+      "id": "general-bear-R4",
+      "role": "bear",
+      "kind": "general",
+      "name": "Minsky moment",
+      "principle": "Stability breeds instability. Prolonged low-volatility, easy-credit, priced-for-perfection regimes are fuel for the next turn, not evidence of permanent calm.",
+      "when_to_apply": "always",
+      "source": "Hyman Minsky, Financial Instability Hypothesis (1986)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["volatility_zscore", "atr_14_pct"]
+    },
+    {
+      "id": "general-bear-R5",
+      "role": "bear",
+      "kind": "general",
+      "name": "Fear-greed inversion",
+      "principle": "Be fearful when others are greedy. Stretched valuations mean the margin of safety is gone and downside risk is asymmetric, regardless of quality.",
+      "when_to_apply": "always",
+      "source": "Warren Buffett, 2004 shareholder letter",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["rsi_14", "dist_from_52w_high_pct", "price_zscore_20d"]
+    },
+    {
+      "id": "general-manager-M1",
+      "role": "research_manager",
+      "kind": "general",
+      "name": "Believability-weighted decisions",
+      "principle": "Weight analyst views by their track record, not the loudness of their conviction. Repeated right-for-the-right-reasons beats single confident claims.",
+      "when_to_apply": "always",
+      "source": "Ray Dalio, Principles (2017)",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-manager-M2",
+      "role": "research_manager",
+      "kind": "general",
+      "name": "Rule one: don't lose money",
+      "principle": "Returns are asymmetric: a 50% loss requires a 100% gain to recover. Evaluate the worst-case outcome first; size positions and set signals so that being wrong is survivable.",
+      "when_to_apply": "always",
+      "source": "Warren Buffett (widely attributed)",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-manager-M3",
+      "role": "research_manager",
+      "kind": "general",
+      "name": "Invert the question",
+      "principle": "Do not ask 'why should I buy'; ask 'under what conditions would I be wrong'. A decision is only sound if the inverse question has a clear, falsifiable answer.",
+      "when_to_apply": "always",
+      "source": "Charlie Munger (from Jacobi's inversion)",
+      "market_tags": [],
+      "frozen": true
+    },
+    {
+      "id": "general-manager-M4",
+      "role": "research_manager",
+      "kind": "general",
+      "name": "Price determines risk",
+      "principle": "The same asset at two different prices is two different trades. Valuation, not quality, is the primary source of risk. A great company at a bad price is a bad trade.",
+      "when_to_apply": "always",
+      "source": "Howard Marks, Oaktree memos",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["price_zscore_20d", "dist_from_52w_high_pct"]
+    },
+    {
+      "id": "general-manager-M5",
+      "role": "research_manager",
+      "kind": "general",
+      "name": "Sitting is a position",
+      "principle": "There is a time to go long, a time to go short, and a time to go fishing. HOLD is a legitimate decision when signals are mixed; forcing a directional call when evidence is ambiguous destroys capital.",
+      "when_to_apply": "always",
+      "source": "Jesse Livermore, Reminiscences of a Stock Operator (1923)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["rsi_14", "sma_20_vs_50"]
+    },
+    {
+      "id": "general-manager-M6",
+      "role": "research_manager",
+      "kind": "general",
+      "name": "Cut losses, let winners run",
+      "principle": "Stop-losses are discipline, not defeat. Do not average down into losing positions; losing positions compound, they do not mean-revert on command.",
+      "when_to_apply": "always",
+      "source": "Paul Tudor Jones; Richard Dennis (Turtle Traders)",
+      "market_tags": [],
+      "frozen": true,
+      "tool_calls": ["atr_14_pct", "return_20d_pct"]
+    }
+  ]
+}
